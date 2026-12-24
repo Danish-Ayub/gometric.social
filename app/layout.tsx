@@ -1,10 +1,10 @@
 import type { Metadata, Viewport } from "next";
-import { Archivo } from "next/font/google";
+import { Gabarito } from "next/font/google";
+import { NIGHT } from "@/lib/palette";
 import { AUTHOR, AUTHOR_URL, SITE } from "@/lib/site";
-import { TAPE } from "@/lib/palette";
 import "./globals.css";
 
-const archivo = Archivo({ subsets: ["latin"], axes: ["wdth"], variable: "--font-archivo", display: "swap" });
+const gabarito = Gabarito({ subsets: ["latin"], variable: "--font", display: "swap" });
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE),
@@ -12,11 +12,11 @@ export const metadata: Metadata = {
   authors: [{ name: `@${AUTHOR}`, url: AUTHOR_URL }],
   creator: `@${AUTHOR}`,
 };
-export const viewport: Viewport = { themeColor: TAPE, width: "device-width", initialScale: 1 };
+export const viewport: Viewport = { themeColor: NIGHT, colorScheme: "dark", width: "device-width", initialScale: 1 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={archivo.variable}>
+    <html lang="en" className={gabarito.variable}>
       <body>{children}</body>
     </html>
   );

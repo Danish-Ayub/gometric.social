@@ -1,36 +1,7 @@
-/**
- * The crowd model. Everything on the site (3D scene, share card, facts) is
- * derived from these few numbers, so the scene and the maths can't disagree.
- */
-
 /** Roughly everyone alive. */
 export const MAX_COUNT = 8_300_000_000;
-/** Floor area per standing person, m². A comfortable gig, not a crush. */
-export const AREA_PER_PERSON = 0.5;
-/** The crowd fans out in front of the stage across this angle. */
-export const FAN = (110 * Math.PI) / 180;
-/** Distance from the stage to the front row, m. */
-export const FRONT_ROW = 4;
 
-const GOLDEN = 0.6180339887498949;
-
-/** Distance from the stage to the back of a crowd of `n`, m. */
-export function crowdDepth(n: number): number {
-  return Math.sqrt(FRONT_ROW ** 2 + (2 * n * AREA_PER_PERSON) / FAN);
-}
-
-/**
- * Where person `i` stands. Radius follows from area, angle from the golden
- * ratio: the crowd is evenly spaced at any size, and person n+1 always
- * joins at the back without anyone else moving.
- */
-export function standAt(i: number): { x: number; z: number; r: number; angle: number } {
-  const r = crowdDepth(i + 0.5);
-  const angle = (((i + 0.5) * GOLDEN) % 1 - 0.5) * FAN;
-  return { x: Math.sin(angle) * r, z: -Math.cos(angle) * r, r, angle };
-}
-
-/** Stable pseudo-random number in [0, 1) for person `i`. */
+/** Stable pseudo-random number in [0, 1) for light `i`. */
 export function hash(i: number, salt = 0): number {
   let h = (Math.imul(i + 1, 374761393) + Math.imul(salt + 1, 668265263)) | 0;
   h = Math.imul(h ^ (h >>> 13), 1274126177);
@@ -69,10 +40,22 @@ export function parseHandle(input: string | null | undefined): string | null {
   return /^[A-Za-z0-9_]{1,15}$/.test(h) ? h : null;
 }
 
-export function sharePath(n: number, by?: string | null, unit: Unit = "followers"): string {
+/** What a link carries besides the number. */
+export interface Extras {
+  by?: string | null;
+  unit?: Unit;
+  say?: string;
+  lights?: string;
+}
+export const DEFAULT_MESSAGE = "Thank you";
+export const MAX_MESSAGE = 32;
+
+export function sharePath(n: number, { by, unit, say, lights }: Extras = {}): string {
   const q = new URLSearchParams();
   if (by) q.set("by", by);
-  if (unit !== "followers") q.set("as", unit);
+  if (say !== undefined && say !== DEFAULT_MESSAGE) q.set("say", say);
+  if (unit && unit !== "followers") q.set("as", unit);
+  if (lights && lights !== "ember") q.set("lights", lights);
   const s = q.toString();
   return `/${n}${s ? `?${s}` : ""}`;
 }

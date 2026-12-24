@@ -1,33 +1,27 @@
-import type { CrowdEngine } from "./engine.ts";
-import { unitLabel, type Unit } from "./crowd.ts";
-import { INK, RED } from "./palette.ts";
+import { formatCount, unitLabel, type Unit } from "./count.ts";
+import { FOAM } from "./palette.ts";
+import { LIFTOFF, SCENE_SECONDS, type Show } from "./show.ts";
 
-export interface Caption {
-  count: number;
-  unit: Unit;
-  by: string | null;
-}
+export interface Caption { count: number; unit: Unit; by: string | null }
 
-const family = () => getComputedStyle(document.documentElement).getPropertyValue("--font-archivo") || "sans-serif";
+const SIZE = 1080; // square: the most room a post gets on a phone
+const CLEAR: [number, number] = [0.05, 0.86];
+const PACE = 1.35; // the film moves a little quicker than the live show
 
-/** The number itself stands in the scene, so this only says whose crowd it is and where to get one. */
-function drawCaption(ctx: CanvasRenderingContext2D, w: number, cap: Caption, count: number) {
-  const u = w / 1280;
-  const y = 74 * u;
-  ctx.fillStyle = INK;
+const family = () => getComputedStyle(document.documentElement).getPropertyValue("--font") || "sans-serif";
+
+function drawCaption(ctx: CanvasRenderingContext2D, cap: Caption) {
+  const u = ctx.canvas.width / 1080;
+  const y = 1022 * u;
+  ctx.fillStyle = FOAM;
   ctx.textBaseline = "alphabetic";
   ctx.textAlign = "left";
-  ctx.fontStretch = "normal";
-  ctx.font = `700 ${38 * u}px ${family()}`;
-  const who = unitLabel(cap.unit, count);
-  ctx.fillText(cap.by ? `${who} of @${cap.by}, at true scale` : `${who}, at true scale`, 48 * u, y);
+  ctx.font = `800 ${40 * u}px ${family()}`;
+  const people = `${formatCount(cap.count)} ${unitLabel(cap.unit, cap.count)}`;
+  ctx.fillText(cap.by ? `@${cap.by}: ${people}` : people, 52 * u, y, 640 * u);
   ctx.textAlign = "right";
-  ctx.fontStretch = "expanded";
-  ctx.font = `800 ${30 * u}px ${family()}`;
-  ctx.fillText("gometric.social", w - 48 * u, y);
-  const wide = ctx.measureText("gometric.social").width;
-  ctx.fillStyle = RED;
-  ctx.fillRect(w - 48 * u - wide, y + 11 * u, wide, 5 * u);
+  ctx.font = `600 ${32 * u}px ${family()}`;
+  ctx.fillText("gometric.social", 1028 * u, y);
 }
 
 export function save(blob: Blob, name: string) {
@@ -38,68 +32,53 @@ export function save(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(a.href), 30_000);
 }
 
-function surface(w: number, h: number) {
+function surface(size: number) {
   const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext("2d", { alpha: false })!;
-  return { canvas, ctx };
+  canvas.width = canvas.height = size;
+  return { canvas, ctx: canvas.getContext("2d", { alpha: false })! };
 }
 
-export async function makeImage(engine: CrowdEngine, cap: Caption): Promise<Blob> {
-  const w = 1920;
-  const h = 1080;
-  const { canvas, ctx } = surface(w, h);
-  await engine.film(w, h, async (frame) => {
-    ctx.drawImage(frame({ dt: 0, count: cap.count }), 0, 0);
+export async function makeImage(show: Show, cap: Caption, scene: number): Promise<Blob> {
+  const size = 1600;
+  const { canvas, ctx } = surface(size);
+  await show.film(size, CLEAR, 1, async ({ frame, jump }) => {
+    jump(scene);
+    ctx.drawImage(frame(0), 0, 0);
   });
-  drawCaption(ctx, w, cap, cap.count);
+  drawCaption(ctx, cap);
   return new Promise((ok, no) => canvas.toBlob((b) => (b ? ok(b) : no(new Error("Couldn't make the image"))), "image/png"));
 }
 
-/** Nine seconds: they arrive, you see them from the stage, then the camera climbs. */
-export async function makeVideo(
-  engine: CrowdEngine,
-  cap: Caption,
-  onProgress: (p: number) => void,
-): Promise<Blob> {
+/** The whole show once through: off the water, then every scene in order. */
+export async function makeVideo(show: Show, cap: Caption, onProgress: (p: number) => void): Promise<Blob> {
   const mb = await import("mediabunny");
-  const w = 1280;
-  const h = 720;
   const fps = 30;
-  const total = 9 * fps;
-  if (!(await mb.canEncodeVideo("avc", { width: w, height: h }))) {
+  if (!(await mb.canEncodeVideo("avc", { width: SIZE, height: SIZE }))) {
     throw new Error("This browser can't make MP4s. Chrome, Edge or Safari can.");
   }
-  const { canvas, ctx } = surface(w, h);
+  const { canvas, ctx } = surface(SIZE);
   const output = new mb.Output({ format: new mb.Mp4OutputFormat({ fastStart: "in-memory" }), target: new mb.BufferTarget() });
-  const video = new mb.CanvasSource(canvas, { codec: "avc", bitrate: 9_000_000 });
+  const video = new mb.CanvasSource(canvas, { codec: "avc", bitrate: 10_000_000 });
   output.addVideoTrack(video, { frameRate: fps });
-
-  let sound: { source: InstanceType<typeof mb.AudioBufferSource>; buffer: AudioBuffer } | null = null;
-  if (await mb.canEncodeAudio("aac")) {
-    const { makeApplause } = await import("./applause.ts");
-    const audio = new OfflineAudioContext(1, 1, 48_000);
-    const source = new mb.AudioBufferSource({ codec: "aac", bitrate: 128_000 });
-    output.addAudioTrack(source);
-    sound = { source, buffer: makeApplause(audio, cap.count, total / fps) };
-  }
-
+  const audible = await mb.canEncodeAudio("aac");
+  const sound = audible ? new mb.AudioBufferSource({ codec: "aac", bitrate: 160_000 }) : null;
+  if (sound) output.addAudioTrack(sound);
   await output.start();
-  if (sound) {
-    await sound.source.add(sound.buffer);
-    sound.source.close();
-  }
-  await engine.film(w, h, async (frame) => {
-    frame({ dt: 0, view: "stage", count: 1, cheer: 8.6 });
+
+  await show.film(SIZE, CLEAR, PACE, async ({ frame, launch, scenes }) => {
+    const seconds = (LIFTOFF + scenes * SCENE_SECONDS) / PACE;
+    if (sound) {
+      const { makeScore } = await import("./score.ts");
+      const starts = Array.from({ length: scenes }, (_, i) => (i ? (LIFTOFF + i * SCENE_SECONDS) / PACE : 0));
+      await sound.add(makeScore(new OfflineAudioContext(2, 1, 44_100), seconds, starts));
+      sound.close();
+    }
+    launch();
+    const total = Math.floor(seconds * fps) - 1; // stop before it loops round
     for (let i = 0; i < total; i++) {
-      const t = i / fps;
-      const arriving = Math.min(1, t / 2.4);
-      const count = Math.max(1, Math.round(Math.exp(Math.log(cap.count) * (1 - (1 - arriving) ** 2.2))));
-      const shot = frame({ dt: 1 / fps, count: arriving >= 1 ? cap.count : count, view: i === Math.round(3.9 * fps) ? "drone" : undefined });
-      ctx.drawImage(shot, 0, 0);
-      drawCaption(ctx, w, cap, arriving >= 1 ? cap.count : count);
-      await video.add(t, 1 / fps);
+      ctx.drawImage(frame(1 / fps), 0, 0);
+      drawCaption(ctx, cap);
+      await video.add(i / fps, 1 / fps);
       if (i % 5 === 0) {
         onProgress(i / total);
         await new Promise((r) => setTimeout(r));

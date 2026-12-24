@@ -1,7 +1,7 @@
 {
   "name": "gometric-social",
   "version": "1.0.0",
-  "description": "See your follower count as a real crowd, at true metric scale.",
+  "description": "Your followers, as a drone show: one light each.",
   "license": "MIT",
   "private": true,
   "scripts": {

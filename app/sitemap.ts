@@ -5,7 +5,7 @@ import { SITE } from "@/lib/site";
 export default function sitemap(): MetadataRoute.Sitemap {
   return [
     { url: `${SITE}/`, images: [`${SITE}/og`] },
-    { url: `${SITE}/crowd-sizes` },
+    { url: `${SITE}/drone-shows` },
     ...MILESTONES.map((n) => ({ url: `${SITE}/${n}`, images: [`${SITE}/og?n=${n}`] })),
   ];
 }
