@@ -61,7 +61,7 @@ export async function GET(req: Request) {
     <div style={{ width: W, height: H, display: "flex", position: "relative", color: FOAM, fontFamily: "Text" }}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img alt="" src={`data:image/svg+xml;base64,${Buffer.from(scene(n, lights)).toString("base64")}`} width={W} height={H} style={{ position: "absolute", top: 0, left: 0 }} />
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", position: "absolute", left: 52, right: 52, bottom: 40 }}>
+      <div style={{ display: q.has("bare") ? "none" : "flex", justifyContent: "space-between", alignItems: "flex-end", position: "absolute", left: 52, right: 52, bottom: 40 }}>
         <div style={{ display: "flex", fontFamily: "Bold", fontSize: 48 }}>
           {home ? "Your followers, as a drone show" : by ? `${people} of @${by}, one light each` : `${people}, one light each`}
         </div>

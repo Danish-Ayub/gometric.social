@@ -80,7 +80,9 @@ export function Stage({ count, by, unit: unit0, say, lights: lights0, title }: S
         if (gone) return;
         made = new Show(el, { still: matchMedia("(prefers-reduced-motion: reduce)").matches });
       } catch {
-        if (!gone) setFailed(true);
+        if (gone) return;
+        setFailed(true);
+        setNote({ text: "This browser has 3D graphics turned off, so here's a still. Try another browser for the full show.", follow: false });
         return;
       }
       made.onScene = setAct;
@@ -247,7 +249,7 @@ export function Stage({ count, by, unit: unit0, say, lights: lights0, title }: S
   return (
     <main>
       <section className="stage" data-ready={ready || undefined}>
-        {failed && <div className="fallback" style={{ backgroundImage: `url(/og?n=${plan.count})` }} />}
+        {failed && <div className="fallback" style={{ backgroundImage: `url(/og?n=${plan.count}&lights=${lights}&bare)` }} />}
         <canvas
           ref={canvas} aria-hidden onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp}
           onPointerCancel={() => (drag.current = null)} onPointerLeave={() => show.current?.hover(null)}

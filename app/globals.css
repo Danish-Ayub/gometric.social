@@ -25,7 +25,8 @@ p { text-wrap: pretty; }
 .stage canvas { opacity: 0; transition: opacity 0.9s; touch-action: pan-y; cursor: grab; }
 .stage canvas:active { cursor: grabbing; }
 .stage[data-ready] canvas { opacity: 1; }
-.fallback { background: center / cover; }
+.fallback { background: var(--night) no-repeat 50% 0 / 100% auto; }
+@media (max-width: 700px) { .fallback { background-position-y: 84px; } }
 
 .stage > header, .sheet > header { position: relative; z-index: 2; display: flex; justify-content: space-between; align-items: center; padding: 18px clamp(16px, 3vw, 40px); }
 .stage > header { pointer-events: none; }
