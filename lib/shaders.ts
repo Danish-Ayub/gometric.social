@@ -22,6 +22,15 @@ const vec3 SKY = ${vec3(SKY)};
 const vec3 INK = ${vec3(INK)};
 const vec3 RED = ${vec3(RED)};
 uniform float uFog;
+uniform vec2 uSun;               // compass direction of the glow on the horizon
+uniform vec4 uBack;              // standing at the back: cos and sin of our bearing, crowd depth (0 = no), patch radius
+vec3 sky(vec3 dir) {
+  float up = clamp(dir.y, 0.0, 1.0);
+  float toward = max(dot(normalize(dir.xz + 1e-6), uSun), 0.0);
+  float glow = pow(toward, 5.0) * exp(-up * 3.4);
+  vec3 c = mix(SKY, vec3(1.0, 0.79, 0.13), smoothstep(0.02, 0.75, up));
+  return mix(c, vec3(1.0, 0.955, 0.74), glow * 0.85);
+}
 vec3 fogged(vec3 c, float d) { return mix(c, SKY, 1.0 - exp(-pow(d / uFog, 1.6))); }
 float rnd(float s, float k) { return fract(sin(s * 91.345 + k * 47.853) * 43758.5453); }
 `;
@@ -32,6 +41,15 @@ const CROWD_MOTION = /* glsl */ `
 uniform float uTime;
 uniform float uReveal;
 uniform float uCheer;
+/** Places are measured from the stage, or in from the back row when that is where we're standing. */
+vec2 spot(vec2 p) {
+  if (uBack.z <= 0.0) return p;
+  float r = uBack.z - p.y;
+  float h = p.x / uBack.z;
+  float s = sin(h * 0.5);
+  vec2 q = vec2(r * sin(h), -r + 2.0 * r * s * s);
+  return vec2(uBack.x * q.x - uBack.y * q.y, uBack.y * q.x + uBack.x * q.y);
+}
 float popIn(float id) { return clamp((uReveal - id) / max(1.0, uReveal * 0.03), 0.0, 1.0); }
 float hop(float seed) {
   float speed = 7.0 + rnd(seed, 3.0) * 3.0;
@@ -44,7 +62,7 @@ export const personVertex = /* glsl */ `
 ${COMMON}
 ${COLORS}
 ${CROWD_MOTION}
-attribute float part;            // 0 trousers, 1 shirt, 2 skin, 3 hair, 4/5 arms, 6 ink
+attribute float part;            // see personParts()
 attribute vec4 place;            // x, z, seed, index
 uniform float uShadow;
 uniform float uYou;
@@ -54,6 +72,9 @@ uniform float uSolo;             // 1 when you're in shot, 0 when we're looking 
 varying vec3 vColor;
 varying vec3 vNormal2;
 varying float vDist;
+varying vec3 vBody;              // where on the body, before any posing
+varying vec3 vHair;
+varying vec3 vLook;              // is a face, shirt pattern, glasses or beard
 
 mat2 rot(float a) { float c = cos(a), s = sin(a); return mat2(c, s, -s, c); }
 
@@ -61,13 +82,26 @@ void main() {
   float seed = place.z;
   vec3 p = position;
   vec3 n = normal;
-  bool prop = part > 5.5;
+  float style = uYou > 0.5 ? 0.5 : rnd(seed, 21.0);
+  bool isHair = part > 2.5 && part < 3.5;
+  bool cap = style > 0.08 && style < 0.2;
+  if (isHair && style > 0.5 && style < 0.6) p = vec3(0.0, 1.62, -0.01) + (p - vec3(0.0, 1.62, -0.01)) * 1.3;   // afro
+  if (isHair && style < 0.08) p = mix(vec3(0.0, 1.58, 0.0), p, 0.6);                    // bald
+  if (isHair && style > 0.66 && p.y < 1.63 && p.z < 0.05) p.y -= 0.12 + 0.16 * rnd(seed, 22.0); // long
+  bool waves = rnd(seed, 7.0) > 0.86 && uYou < 0.5;
+  bool worn = part < 5.3 || part > 10.5 || (part > 7.5 && part < 8.5)                    // shoes and neck: everyone
+           || (part < 5.5 && waves && rnd(seed, 25.0) < 0.55)                            // phone
+           || (part > 8.5 && part < 9.5 && style > 0.6 && style < 0.72)                   // bun
+           || (part > 9.5 && part < 10.5 && cap);                                         // peak
+  if (!worn) p = vec3(0.0, 1.5, 0.0);
+  vBody = position;
+  vLook = vec3(part > 1.5 && part < 2.5 ? 1.0 : 0.0, part > 0.5 && part < 1.5 && uYou < 0.5 ? rnd(seed, 23.0) : 0.5, rnd(seed, 26.0));
 
-  if (!prop) {
-    bool arm = part > 3.5;
+  {
+    bool arm = part > 3.5 && part < 5.5;
     if (arm) {
       float side = part < 4.5 ? -1.0 : 1.0;
-      float waver = step(0.86, rnd(seed, 7.0)) * step(0.0, side) * (1.0 - uYou);
+      float waver = (waves ? 1.0 : 0.0) * step(0.0, side);
       float up = max(waver, uCheer * step(0.18, rnd(seed, 8.0)) * (1.0 - uYou));
       up = max(up, uYou * uSolo * uCheer * (1.0 - uBow));
       float a = up * (2.75 + 0.25 * sin(uTime * 8.0 + seed * 40.0));
@@ -91,18 +125,24 @@ void main() {
   }
 
   // face the stage
-  float yaw = uYou > 0.5 ? 3.14159265 : atan(-place.x, -place.y) + (rnd(seed, 2.0) - 0.5) * 0.35;
-  if (prop) yaw = 0.0;
+  vec2 at = uYou > 0.5 ? place.xy : spot(place.xy);
+  float yaw = uYou > 0.5 ? 3.14159265 : atan(-at.x, -at.y) + (rnd(seed, 2.0) - 0.5) * 0.35;
   float c = cos(yaw), s = sin(yaw);
   p.xz = vec2(c * p.x + s * p.z, -s * p.x + c * p.z);
   n.xz = vec2(c * n.x + s * n.z, -s * n.x + c * n.z);
-  p.xz += place.xy;
+  p.xz += at;
 
   if (uShadow > 0.5) { p.xz += SUN * p.y; p.y = 0.0; }
 
   float t = part;
-  vColor = t < 0.5 ? trouser(rnd(seed, 11.0)) : t < 1.5 || abs(t - 4.0) < 0.1 || abs(t - 5.0) < 0.1 ? shirt(rnd(seed, 12.0))
-         : t < 2.5 || (t > 3.5 && t < 5.5) ? skin(rnd(seed, 13.0)) : t < 3.5 ? hair(rnd(seed, 14.0)) : INK;
+  vHair = hair(rnd(seed, 14.0));
+  if (t > 5.3 && t < 5.5) vColor = INK;
+  else if (t > 7.5 && t < 8.5) vColor = mix(INK, vec3(0.96, 0.94, 0.88), step(0.55, rnd(seed, 27.0)));
+  else if (t > 8.5 && t < 9.5) vColor = vHair;
+  else if (t > 9.5 && t < 10.5) vColor = shirt(rnd(seed, 24.0)) * 0.86;
+  else if (t > 10.5) vColor = skin(rnd(seed, 13.0)) * 0.86;
+  else vColor = t < 0.5 ? trouser(rnd(seed, 11.0)) : t < 1.5 || abs(t - 4.0) < 0.1 || abs(t - 5.0) < 0.1 ? shirt(rnd(seed, 12.0))
+         : t < 2.5 || (t > 3.5 && t < 5.5) ? skin(rnd(seed, 13.0)) : t < 3.5 ? (cap ? shirt(rnd(seed, 24.0)) : vHair) : INK;
   if (uYou > 0.5 && (abs(t - 1.0) < 0.1 || abs(t - 4.0) < 0.1 || abs(t - 5.0) < 0.1)) vColor = RED;
   vNormal2 = n;
   vec4 mv = viewMatrix * vec4(p, 1.0);
@@ -116,12 +156,42 @@ uniform float uShadow;
 varying vec3 vColor;
 varying vec3 vNormal2;
 varying float vDist;
+varying vec3 vBody;
+varying vec3 vHair;
+varying vec3 vLook;
+uniform float uCheer;
 void main() {
   if (uShadow > 0.5) { gl_FragColor = vec4(fogged(SHADE, vDist), 1.0); return; }
   vec3 n = normalize(vNormal2);
   float key = max(dot(n, normalize(vec3(-0.95, 1.1, 0.42))), 0.0);
   float bounce = max(-n.y, 0.0);
-  vec3 c = vColor * (0.62 + 0.5 * key) + TAPE * (0.05 + 0.12 * bounce);
+  vec3 base = vColor;
+  vec3 other = mix(vec3(1.0, 0.99, 0.96), INK, step(1.8, dot(base, vec3(1.0))));
+  float pattern = vLook.y;
+  if (pattern > 0.84 && fract(vBody.y * 7.5) > 0.55) base = other;                                  // stripes
+  if (pattern < 0.14 && vBody.z > 0.0 && abs(vBody.x) < 0.02 + 0.07 * smoothstep(0.95, 1.42, vBody.y)) base = other; // open jacket
+  if (pattern > 0.14 && pattern < 0.25 && vBody.y > 1.14 && vBody.y < 1.26) base = other;           // chest band
+  if (vLook.x > 0.5 && vBody.z > 0.015) {
+    vec2 f = vBody.xy - vec2(0.0, 1.587);
+    float w = max(fwidth(f.x), fwidth(f.y)) * 0.8 + 1e-5;
+    vec2 e = vec2(abs(f.x) - 0.045, f.y);
+    base = mix(base, base * vec3(1.05, 0.72, 0.68), 0.55 * (1.0 - smoothstep(0.008, 0.026, length(e - vec2(0.026, -0.036)))));
+    bool beard = vLook.z > 0.86;
+    if (beard) base = mix(base, vHair, 1.0 - smoothstep(-w, w, f.y + 0.03 - abs(f.x) * 0.42));
+    vec2 m = f - vec2(0.0, -0.034);
+    vec3 lips = beard ? vec3(0.93, 0.72, 0.6) : INK;
+    float below = 1.0 - smoothstep(-w, w, m.y + 0.012);
+    float grin = max(1.0 - smoothstep(-w, w, abs(length(m) - 0.036) - 0.0045), uCheer * (1.0 - smoothstep(-w, w, length(m) - 0.038)));
+    base = mix(base, lips, grin * below);
+    base = mix(base, INK, 1.0 - smoothstep(-w, w, length(e * vec2(1.0, 0.72)) - 0.0145));             // eyes
+    if (vLook.z < 0.16) {                                                                             // glasses
+      float rim = min(abs(length(e) - 0.031) - 0.0045, max(abs(f.y) - 0.004, abs(f.x) - 0.016));
+      base = mix(base, INK, 1.0 - smoothstep(-w, w, rim));
+    }
+  }
+  float rim = pow(1.0 - abs(n.z), 3.0) * max(n.y + 0.35, 0.0);
+  vec3 c = base * (0.60 + 0.54 * key) + TAPE * (0.04 + 0.12 * bounce) + vec3(1.0, 0.9, 0.6) * rim * 0.12;
+  c *= mix(0.62, 1.0, smoothstep(0.1, 1.25, vBody.y));   // bodies shade each other's legs
   gl_FragColor = vec4(fogged(c, vDist), 1.0);
 }`;
 
@@ -144,7 +214,8 @@ void main() {
   float seed = place.z;
   float grow = popIn(place.w);
   float tall = (0.9 + 0.2 * rnd(seed, 1.0)) * grow;
-  vec3 base = vec3(place.x, 0.0, place.y);
+  vec2 at = spot(place.xy);
+  vec3 base = vec3(at.x, 0.0, at.y);
   vec3 toCam = cameraPosition - base;
   float d = length(toCam);
   float sinE = clamp(toCam.y / d, 0.0, 1.0);
@@ -155,7 +226,7 @@ void main() {
     vec2 along = normalize(SUN);
     vec2 across = vec2(-along.y, along.x);
     float w = max(0.2, px * 0.5) * grow;
-    vec2 g = place.xy + SUN * 1.62 * tall * (position.y + 0.5) + across * position.x * 2.0 * w;
+    vec2 g = at + SUN * 1.62 * tall * (position.y + 0.5) + across * position.x * 2.0 * w;
     world = vec3(g.x, 0.0, g.y);
     vQ = position.xy;
   } else {
@@ -174,7 +245,7 @@ void main() {
   vShirt = shirt(rnd(seed, 12.0));
   vTrouser = trouser(rnd(seed, 11.0));
   // faces look at the stage; from behind or above you mostly see hair
-  float front = dot(normalize(toCam.xz + 1e-5), normalize(-place.xy));
+  float front = dot(normalize(toCam.xz + 1e-5), normalize(-at));
   vHead = mix(hair(rnd(seed, 14.0)), skin(rnd(seed, 13.0)), step(0.1, front) * step(sinE, 0.75));
   vDist = d;
   gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
@@ -246,7 +317,7 @@ float soft(vec2 p) {
 void main() {
   vec4 v = uInvProj * vec4(vNdc, 1.0, 1.0);
   vec3 dir = normalize(mat3(uInvView) * (v.xyz / v.w));
-  if (dir.y > -1e-5) { gl_FragColor = vec4(SKY, 1.0); return; }
+  if (dir.y > -1e-5) { gl_FragColor = vec4(sky(dir), 1.0); return; }
   float t = -uEye.y / dir.y;
   vec2 p = uEye.xz + dir.xz * t;
   float px = t * uPixel;                       // footprint across the view
@@ -264,7 +335,7 @@ void main() {
   float r = length(p);
   float a = atan(p.x, -p.y);
 
-  if (abs(a) < FAN * 0.5 && r > uInner && r < uDepth) {
+  if (abs(a) < FAN * 0.5 && r > uInner && r < uDepth && (uBack.z <= 0.0 || distance(p, vec2(uBack.y, -uBack.x) * uBack.z) > uBack.w)) {
     vec2 q = p / 0.7071;
     vec2 id = floor(q);
     vec2 f = fract(q) - 0.5 - (vec2(cell(id, 2.0), cell(id, 3.0)) - 0.5) * 0.4;
@@ -302,6 +373,147 @@ void main() {
   float back = 1.0 - smoothstep(hr, hr + px, abs(u - end));
   if (w > -px && w < uMajor * 0.55) c = mix(c, RED, back);
 
-  gl_FragColor = vec4(fogged(c, t), 1.0);
+  vec3 haze = sky(vec3(dir.x, 0.0, dir.z));
+  gl_FragColor = vec4(mix(c, haze, 1.0 - exp(-pow(t / uFog, 1.6))), 1.0);
 }`;
 
+
+/** The number, as a sign behind the crowd: one texture stacked into a solid. */
+export const signVertex = /* glsl */ `
+${COMMON}
+attribute float layer;
+uniform vec4 uBox;               // width, height, z, thickness
+uniform float uPull;            // brings far-away signs nearer without changing how they look, so depth stays precise
+uniform float uRaise;            // clear of the heads in front
+uniform float uShadow;
+varying vec2 vUv;
+varying float vLayer;
+varying float vDist;
+void main() {
+  vUv = uv;
+  vLayer = layer;
+  vec3 p = vec3(position.x * uBox.x, (position.y + 0.5) * uBox.y + uRaise, uBox.z - layer * uBox.w);
+  if (uShadow > 0.5) { p.xz += SUN * p.y; p.y = 0.0; }
+  vec4 mv = viewMatrix * vec4(p, 1.0);
+  vDist = length(mv.xyz);
+  mv.xyz *= uPull;
+  gl_Position = projectionMatrix * mv;
+}`;
+export const signFragment = /* glsl */ `
+${COMMON}
+uniform sampler2D uText;
+uniform float uShadow;
+varying vec2 vUv;
+varying float vLayer;
+varying float vDist;
+void main() {
+  float a = texture2D(uText, vUv).a;
+  if (uShadow > 0.5) { if (a < 0.5) discard; gl_FragColor = vec4(fogged(SHADE, vDist), 1.0); return; }
+  float w = fwidth(a);
+  a = clamp((a - 0.5) / max(w, 1e-4) + 0.5, 0.0, 1.0);
+  if (a < 0.02) discard;
+  // the edge is chiselled: green holds the distance in from the outline
+  vec2 e = 1.5 / vec2(textureSize(uText, 0));
+  vec2 slope = vec2(texture2D(uText, vUv - vec2(e.x, 0.0)).g - texture2D(uText, vUv + vec2(e.x, 0.0)).g,
+                    texture2D(uText, vUv - vec2(0.0, e.y)).g - texture2D(uText, vUv + vec2(0.0, e.y)).g);
+  float lit = dot(slope, normalize(vec2(-0.6, 0.8)));
+  vec3 face = RED * (0.92 + 0.12 * vUv.y) * (1.0 + 1.5 * min(lit, 0.0)) + vec3(1.0, 0.62, 0.42) * max(lit, 0.0) * 1.1;
+  vec3 side = vec3(0.50, 0.05, 0.04) * (1.0 - 0.35 * vLayer);
+  gl_FragColor = vec4(fogged(vLayer < 0.001 ? face : side, vDist * 0.5), a);
+}`;
+
+/** Confetti for whoever just took a bow. */
+export const confettiVertex = /* glsl */ `
+${COMMON}
+${COLORS}
+attribute vec4 place;            // four random numbers
+uniform vec4 uDrop;              // spread, height, piece size, seconds since the bow
+uniform float uTime;
+varying vec3 vColor;
+void main() {
+  float t = uDrop.w - place.w * 1.6;
+  float fall = t * (0.20 + 0.16 * place.z);
+  float live = step(0.0, t) * step(fall, 1.0);
+  vec3 c = vec3((place.x - 0.5) * uDrop.x, uDrop.y * (1.0 - fall), -7.0 - place.y * uDrop.x * 0.75);
+  c.xz += vec2(sin(uTime * 1.7 + place.z * 40.0), cos(uTime * 1.3 + place.x * 40.0)) * uDrop.z * 2.5;
+  bool ribbon = place.w < 0.2;
+  float a = uTime * (3.0 + 5.0 * place.z) + place.x * 30.0;
+  float curl = position.x * 13.0 + uTime * 4.0;
+  vec3 q = (ribbon ? vec3(position.x * 3.6, position.y + sin(curl) * 0.55, cos(curl) * 0.55) : vec3(position.x, position.y * cos(a), position.y * sin(a))) * uDrop.z * live;
+  q.xz = mat2(cos(a * 0.4), sin(a * 0.4), -sin(a * 0.4), cos(a * 0.4)) * q.xz;
+  vColor = place.y < 0.3 ? RED : place.y < 0.6 ? vec3(1.0, 0.99, 0.96) : shirt(place.z);
+  vColor *= 0.8 + 0.2 * abs(cos(ribbon ? curl : a));
+  gl_Position = projectionMatrix * viewMatrix * vec4(c + q, 1.0);
+}`;
+export const confettiFragment = /* glsl */ `
+precision highp float;
+varying vec3 vColor;
+void main() { gl_FragColor = vec4(vColor, 1.0); }`;
+
+/** Posts and rails holding the sign up. */
+export const frameVertex = /* glsl */ `
+${COMMON}
+attribute vec4 beam;             // x, y, width (-1: a post, -2: its footing); in sign units
+uniform vec4 uBox;
+uniform float uPull;            // brings far-away signs nearer without changing how they look, so depth stays precise
+uniform float uRaise;
+uniform float uShadow;
+varying vec3 vColor;
+varying float vDist;
+void main() {
+  float thin = max(uBox.y * 0.035, 0.07);
+  float top = uRaise + uBox.y * 0.82;
+  bool post = beam.z < 0.0;
+  vec3 size = post ? vec3(thin, top, thin) : vec3(beam.z * uBox.x, thin, thin);
+  vec3 mid = post ? vec3(beam.x * uBox.x, top * 0.5, 0.0) : vec3(0.0, uRaise + beam.y * uBox.y, 0.0);
+  if (beam.z < -1.5) { size = thin * vec3(4.5, 2.4, 7.0); mid = vec3(beam.x * uBox.x, thin * 1.2, 0.0); }
+  vec3 p = mid + position * size + vec3(0.0, 0.0, uBox.z - uBox.w - thin * (post ? 1.5 : 0.5));
+  if (uShadow > 0.5) { p.xz += SUN * p.y; p.y = 0.0; }
+  vColor = INK * (1.0 + 1.6 * max(normal.y, 0.0) + 0.9 * max(-normal.x, 0.0));
+  vec4 mv = viewMatrix * vec4(p, 1.0);
+  vDist = length(mv.xyz) * 0.6;
+  mv.xyz *= uPull;
+  gl_Position = projectionMatrix * mv;
+}`;
+export const frameFragment = /* glsl */ `
+${COMMON}
+uniform float uShadow;
+varying vec3 vColor;
+varying float vDist;
+void main() { gl_FragColor = vec4(fogged(uShadow > 0.5 ? SHADE : vColor, vDist), 1.0); }`;
+
+/** Solid things at real size: the stage, and whatever stands beside the crowd for scale. */
+export const modelVertex = /* glsl */ `
+${COMMON}
+attribute vec3 tint;
+uniform vec4 uAt;                // x, z, turn, how much of it has popped up
+uniform float uShadow;
+varying vec3 vColor;
+varying vec3 vNormal2;
+varying float vDist;
+void main() {
+  float c = cos(uAt.z), s = sin(uAt.z);
+  mat2 turn = mat2(c, -s, s, c);
+  vec3 p = position * uAt.w;
+  p.xz = turn * p.xz + uAt.xy;
+  vNormal2 = vec3(0.0, normal.y, 0.0);
+  vNormal2.xz = turn * normal.xz;
+  if (uShadow > 0.5) { p.xz += SUN * p.y; p.y = 0.0; }
+  vColor = tint;
+  vec4 mv = viewMatrix * vec4(p, 1.0);
+  vDist = length(mv.xyz);
+  gl_Position = projectionMatrix * mv;
+}`;
+export const modelFragment = /* glsl */ `
+${COMMON}
+uniform float uShadow;
+varying vec3 vColor;
+varying vec3 vNormal2;
+varying float vDist;
+void main() {
+  if (uShadow > 0.5) { gl_FragColor = vec4(mix(SHADE / TAPE, vec3(1.0), 1.0 - exp(-pow(vDist / uFog, 1.6))), 1.0); return; }
+  vec3 n = normalize(vNormal2) * (gl_FrontFacing ? 1.0 : -1.0);
+  float key = max(dot(n, normalize(vec3(-0.75, 1.1, 0.75))), 0.0);
+  vec3 c = vColor * (0.56 + 0.56 * key) + TAPE * (0.03 + 0.12 * max(-n.y, 0.0));
+  gl_FragColor = vec4(fogged(c, vDist * 0.8), 1.0);
+}`;

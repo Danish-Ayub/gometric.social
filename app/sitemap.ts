@@ -3,5 +3,9 @@ import { MILESTONES } from "@/lib/seo";
 import { SITE } from "@/lib/site";
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  return [{ url: `${SITE}/`, priority: 1 }, ...MILESTONES.map((n) => ({ url: `${SITE}/${n}`, priority: 0.7 }))];
+  return [
+    { url: `${SITE}/`, images: [`${SITE}/og`] },
+    { url: `${SITE}/crowd-sizes` },
+    ...MILESTONES.map((n) => ({ url: `${SITE}/${n}`, images: [`${SITE}/og?n=${n}`] })),
+  ];
 }

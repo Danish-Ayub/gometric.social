@@ -1,9 +1,25 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { FAN, crowdDepth, hash, standAt } from "./crowd.ts";
+import { FAN, crowdDepth, formatCount, hash, standAt } from "./crowd.ts";
 import { formatLength } from "./facts.ts";
+import { LANDMARKS, stageModel } from "./models.ts";
 import { INK, RED, SKY } from "./palette.ts";
-import { cutoutFragment, cutoutVertex, groundFragment, groundVertex, personFragment, personVertex } from "./shaders.ts";
+import {
+  confettiFragment,
+  confettiVertex,
+  cutoutFragment,
+  cutoutVertex,
+  frameFragment,
+  frameVertex,
+  groundFragment,
+  groundVertex,
+  personFragment,
+  personVertex,
+  modelFragment,
+  modelVertex,
+  signFragment,
+  signVertex,
+} from "./shaders.ts";
 
 export type View = "stage" | "back" | "drone";
 const STAGE_HEIGHT = 0.9;
@@ -13,31 +29,54 @@ interface Pose {
   look: THREE.Vector3;
 }
 
-function part(geo: THREE.BufferGeometry, id: number): THREE.BufferGeometry {
-  const g = geo.index ? geo.toNonIndexed() : geo;
+function part(g: THREE.BufferGeometry, id: number): THREE.BufferGeometry {
   g.deleteAttribute("uv");
   g.setAttribute("part", new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count).fill(id), 1));
   return g;
 }
 
-/** A 1.7 m person, facing +z. */
+/**
+ * A 1.7 m person, facing +z. Faces and shirt patterns are drawn by the shader.
+ * 0 legs, 1 torso, 2 head, 3 hair, 4/5 sleeves, 4.25/5.25 hands, 5.4 phone, 8 shoes, 9 bun, 10 cap peak, 11 neck.
+ */
 function personParts(): THREE.BufferGeometry[] {
-  const leg = (x: number) => part(new THREE.CylinderGeometry(0.085, 0.065, 0.82, 6).translate(x, 0.41, 0), 0);
-  // part 4/5 = left/right sleeve, 4.25/5.25 = the hand at the end of it
-  const arm = (x: number, id: number) => [
-    part(new THREE.CylinderGeometry(0.058, 0.042, 0.54, 6).translate(x, 1.11, 0), id),
-    part(new THREE.BoxGeometry(0.035, 0.12, 0.085).translate(x, 0.79, 0), id + 0.25),
-    part(new THREE.BoxGeometry(0.03, 0.06, 0.03).rotateX(-0.6).translate(x, 0.8, 0.055), id + 0.25),
+  const leg = (x: number) => [
+    part(new THREE.CylinderGeometry(0.088, 0.062, 0.8, 8, 1, true).translate(x, 0.45, 0), 0),
+    part(new THREE.SphereGeometry(0.078, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2).scale(0.85, 1.15, 1.6).translate(x, 0, 0.04), 8),
   ];
+  const arm = (x: number, id: number) => [
+    part(new THREE.CapsuleGeometry(0.054, 0.45, 3, 8).translate(x, 1.12, 0), id),
+    part(new THREE.SphereGeometry(0.062, 7, 5).scale(0.55, 1.05, 0.8).translate(x, 0.8, 0), id + 0.25),
+    part(new THREE.BoxGeometry(0.03, 0.06, 0.03).rotateX(-0.6).translate(x, 0.82, 0.055), id + 0.25),
+  ];
+  const torso = [[0.155, 0.8], [0.172, 0.86], [0.166, 1.0], [0.188, 1.18], [0.21, 1.32], [0.195, 1.39], [0.12, 1.445], [0.05, 1.46]];
   return [
-    leg(-0.09),
-    leg(0.09),
-    part(new THREE.CylinderGeometry(0.2, 0.165, 0.62, 8).scale(1, 1, 0.68).translate(0, 1.1, 0), 1),
-    part(new THREE.SphereGeometry(0.2, 8, 3, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.35, 0.68).translate(0, 1.41, 0), 1),
-    part(new THREE.SphereGeometry(0.125, 12, 9).scale(0.92, 1.08, 1).translate(0, 1.58, 0.01), 2),
-    part(new THREE.SphereGeometry(0.142, 12, 6, 0, Math.PI * 2, 0, Math.PI * 0.5).rotateX(-0.5).translate(0, 1.6, -0.012), 3),
-    ...arm(-0.245, 4),
-    ...arm(0.245, 5),
+    ...leg(-0.09),
+    ...leg(0.09),
+    part(new THREE.LatheGeometry(torso.map(([r, y]) => new THREE.Vector2(r, y)), 12).scale(1, 1, 0.66), 1),
+    part(new THREE.CylinderGeometry(0.05, 0.055, 0.1, 8, 1, true).translate(0, 1.47, 0), 11),
+    part(new THREE.SphereGeometry(0.125, 16, 11).scale(0.94, 1.06, 1).translate(0, 1.58, 0.01), 2),
+    part(new THREE.SphereGeometry(0.024, 5, 4).scale(0.6, 1.1, 0.9).translate(-0.12, 1.575, 0), 11),
+    part(new THREE.SphereGeometry(0.024, 5, 4).scale(0.6, 1.1, 0.9).translate(0.12, 1.575, 0), 11),
+    part(new THREE.SphereGeometry(0.142, 14, 7, 0, Math.PI * 2, 0, Math.PI * 0.5).rotateX(-0.5).translate(0, 1.6, -0.012), 3),
+    part(new THREE.SphereGeometry(0.068, 7, 5).translate(0, 1.73, -0.07), 9),
+    part(new THREE.CylinderGeometry(0.115, 0.115, 0.016, 10, 1, false, -Math.PI / 2, Math.PI).rotateX(0.15).translate(0, 1.655, 0.105), 10),
+    ...arm(-0.25, 4),
+    ...arm(0.25, 5),
+    part(new THREE.BoxGeometry(0.08, 0.16, 0.012).translate(0.25, 0.7, 0), 5.4),
+  ];
+}
+
+/** The same person with just enough shape to throw a shadow. */
+function shadowParts(): THREE.BufferGeometry[] {
+  const post = (r0: number, r1: number, h: number, x: number, y: number, id: number) => part(new THREE.CylinderGeometry(r0, r1, h, 4, 1, true).translate(x, y, 0), id);
+  return [
+    post(0.1, 0.08, 0.85, -0.09, 0.42, 0),
+    post(0.1, 0.08, 0.85, 0.09, 0.42, 0),
+    part(new THREE.CylinderGeometry(0.2, 0.17, 0.64, 6).scale(1, 1, 0.7).translate(0, 1.12, 0), 1),
+    part(new THREE.SphereGeometry(0.14, 7, 5).translate(0, 1.6, 0), 2),
+    post(0.06, 0.05, 0.6, -0.25, 1.06, 4),
+    post(0.06, 0.05, 0.6, 0.25, 1.06, 5),
   ];
 }
 
@@ -80,20 +119,35 @@ export class CrowdEngine {
     uFog: { value: 100 },
     uPixel: { value: 0.001 },
     uBow: { value: 0 },
+    uBack: { value: new THREE.Vector4(1, 0, 0, 0) },
     uSolo: { value: 1 },
+    uSun: { value: new THREE.Vector2(0, -1) },
   };
   private ground: THREE.ShaderMaterial;
   private people: THREE.InstancedBufferGeometry;
+  private peopleShadows: THREE.InstancedBufferGeometry;
+  private frontPlaces: Float32Array;
+  private backPlaces: Float32Array | null = null;
+  private atBack = false;
+  private patchRadius: number;
+  private landmark: { index: number; since: number; at: THREE.Vector4; meshes: THREE.Mesh[] } | null = null;
   private cutouts: THREE.InstancedBufferGeometry;
   private cutoutsNear: THREE.InstancedBufferGeometry;
   private labels = new THREE.Group();
   private labelKey = "";
+  private sign = { canvas: document.createElement("canvas"), text: "", ratio: 1, tex: null as THREE.CanvasTexture | null };
+  private signBox = { value: new THREE.Vector4(1, 1, -10, 0.1) };
+  private signRaise = { value: 2 };
+  private signPull = { value: 1 };
+  private signMap: THREE.IUniform<THREE.Texture | null> = { value: null };
+  private drop = { value: new THREE.Vector4(10, 6, 0.1, 99) };
+  private confetti: THREE.Mesh;
 
   constructor(canvas: HTMLCanvasElement, opts: { small: boolean; still: boolean }) {
     this.near = opts.small ? 900 : 3_000;
     this.far = opts.small ? 40_000 : 150_000;
     this.still = opts.still;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance", preserveDrawingBuffer: true });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance", preserveDrawingBuffer: true, stencil: true });
     this.renderer.setClearColor(SKY);
 
     const place = new Float32Array(this.far * 4);
@@ -104,6 +158,9 @@ export class CrowdEngine {
       place[i * 4 + 2] = hash(i, 3);
       place[i * 4 + 3] = i;
     }
+
+    this.frontPlaces = place;
+    this.patchRadius = Math.sqrt(this.far / Math.PI); // a half-disc at two people per m²
 
     this.ground = new THREE.ShaderMaterial({
       vertexShader: groundVertex,
@@ -128,7 +185,10 @@ export class CrowdEngine {
     const person = mergeGeometries(personParts());
     this.people = new THREE.InstancedBufferGeometry().copy(person as THREE.InstancedBufferGeometry);
     this.people.setAttribute("place", new THREE.InstancedBufferAttribute(place.subarray(0, this.near * 4), 4));
-    this.addWithShadow(this.people, personVertex, personFragment, { uYou: { value: 0 }, uLift: { value: 0 } });
+    const casting = mergeGeometries(shadowParts());
+    this.peopleShadows = new THREE.InstancedBufferGeometry().copy(casting as THREE.InstancedBufferGeometry);
+    this.peopleShadows.setAttribute("place", this.people.attributes.place);
+    this.addWithShadow(this.people, personVertex, personFragment, { uYou: { value: 0 }, uLift: { value: 0 } }, this.peopleShadows);
 
     // cut-outs
     const quad = new THREE.PlaneGeometry(1, 1);
@@ -146,15 +206,35 @@ export class CrowdEngine {
     you.setAttribute("place", new THREE.InstancedBufferAttribute(new Float32Array([0, -0.35, 0.31, 0]), 4));
     you.instanceCount = 1;
     this.addWithShadow(you, personVertex, personFragment, { uYou: { value: 1 }, uLift: { value: STAGE_HEIGHT } });
-    const box = mergeGeometries([
-      part(new THREE.BoxGeometry(3.4, STAGE_HEIGHT, 2.4).translate(0, STAGE_HEIGHT / 2, 0.4), 6),
-      part(new THREE.CylinderGeometry(0.02, 0.02, 1.42, 6).translate(0.34, STAGE_HEIGHT + 0.71, -0.62), 6),
-      part(new THREE.SphereGeometry(0.06, 8, 6).translate(0.34, STAGE_HEIGHT + 1.45, -0.62), 6),
-    ]);
-    const stage = new THREE.InstancedBufferGeometry().copy(box as THREE.InstancedBufferGeometry);
-    stage.setAttribute("place", new THREE.InstancedBufferAttribute(new Float32Array(4), 4));
-    stage.instanceCount = 1;
-    this.addWithShadow(stage, personVertex, personFragment, { uYou: { value: 1 }, uLift: { value: 0 } });
+    this.addModel(stageModel(STAGE_HEIGHT), new THREE.Vector4(0, 0, 0, 1));
+
+    // the number itself
+    const layers = 14;
+    const slab = new THREE.InstancedBufferGeometry().copy(quad as unknown as THREE.InstancedBufferGeometry);
+    slab.setAttribute("layer", new THREE.InstancedBufferAttribute(Float32Array.from({ length: layers }, (_, i) => (layers - 1 - i) / (layers - 1)), 1));
+    slab.instanceCount = layers;
+    const placing = { uBox: this.signBox, uRaise: this.signRaise, uPull: this.signPull };
+    const [, face] = this.addWithShadow(slab, signVertex, signFragment, { ...placing, uText: this.signMap });
+    (face.material as THREE.ShaderMaterial).transparent = true;
+    const beams = new THREE.InstancedBufferGeometry().copy(new THREE.BoxGeometry(1, 1, 1) as unknown as THREE.InstancedBufferGeometry);
+    const layout = [-0.42, -0.14, 0.14, 0.42].flatMap((x) => [x, 0, -1, 0]).concat([-0.42, -0.14, 0.14, 0.42].flatMap((x) => [x, 0, -2, 0]), [0, 0.32, 0.94, 0, 0, 0.72, 0.94, 0]);
+    beams.setAttribute("beam", new THREE.InstancedBufferAttribute(new Float32Array(layout), 4));
+    beams.instanceCount = 10;
+    this.addWithShadow(beams, frameVertex, frameFragment, placing);
+
+    const bits = new THREE.InstancedBufferGeometry().copy(new THREE.PlaneGeometry(1, 0.6, 9, 1) as unknown as THREE.InstancedBufferGeometry);
+    bits.setAttribute("place", new THREE.InstancedBufferAttribute(Float32Array.from({ length: 1_500 * 4 }, (_, i) => hash(i, 9)), 4));
+    bits.instanceCount = 1_500;
+    this.confetti = this.add(
+      bits,
+      new THREE.ShaderMaterial({
+        vertexShader: confettiVertex,
+        fragmentShader: confettiFragment,
+        side: THREE.DoubleSide,
+        uniforms: { ...this.shared, uDrop: this.drop },
+      }),
+      4,
+    );
 
     this.loop = this.loop.bind(this);
   }
@@ -168,7 +248,7 @@ export class CrowdEngine {
   }
 
   /** Shadows are the same geometry flattened along the sun, painted straight onto the ground. */
-  private addWithShadow(geo: THREE.BufferGeometry, vertexShader: string, fragmentShader: string, own: Record<string, THREE.IUniform>) {
+  private addWithShadow(geo: THREE.BufferGeometry, vertexShader: string, fragmentShader: string, own: Record<string, THREE.IUniform>, casting = geo) {
     const make = (shadow: number) =>
       new THREE.ShaderMaterial({
         vertexShader,
@@ -178,7 +258,19 @@ export class CrowdEngine {
         depthWrite: !shadow,
         uniforms: { ...this.shared, ...own, uShadow: { value: shadow } },
       });
-    return [this.add(geo, make(1), 2), this.add(geo, make(0), 3)];
+    return [this.add(casting, make(1), 2), this.add(geo, make(0), 3)];
+  }
+
+  private addModel(geo: THREE.BufferGeometry, at: THREE.Vector4) {
+    const uniforms = { ...this.shared, uAt: { value: at } };
+    const shaders = { vertexShader: modelVertex, fragmentShader: modelFragment, side: THREE.DoubleSide };
+    // The shadow multiplies whatever is on the ground (often more crowd), once per pixel.
+    const shadow = new THREE.ShaderMaterial({
+      ...shaders, uniforms: { ...uniforms, uShadow: { value: 1 } }, transparent: true, depthWrite: false,
+      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.DstColorFactor, blendDst: THREE.ZeroFactor,
+      stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp,
+    });
+    return [this.add(geo, shadow, 2), this.add(geo, new THREE.ShaderMaterial({ ...shaders, uniforms: { ...uniforms, uShadow: { value: 0 } } }), 3)];
   }
 
   // ---- public controls -------------------------------------------------
@@ -239,6 +331,7 @@ export class CrowdEngine {
         (o.material as THREE.Material).dispose();
       }
     });
+    this.sign.tex?.dispose();
     this.renderer.dispose();
   }
 
@@ -251,17 +344,17 @@ export class CrowdEngine {
     if (view === "stage") {
       const pos = new THREE.Vector3(0, STAGE_HEIGHT + 2.15, 0.5);
       const a = yaw * 0.6;
-      return { pos, look: new THREE.Vector3(pos.x - Math.sin(a) * 10, pos.y - 0.55 - pitch * 8, pos.z - Math.cos(a) * 10) };
+      return { pos, look: new THREE.Vector3(pos.x - Math.sin(a) * 10, pos.y - 0.2 - pitch * 8, pos.z - Math.cos(a) * 10) };
     }
     if (view === "back") {
       const back = depth + 3.2;
       const pos = new THREE.Vector3(Math.sin(yaw * 0.35) * back, 2.75 + Math.max(0, pitch) * 6, -Math.cos(yaw * 0.35) * back);
       return { pos, look: new THREE.Vector3(0, 1.4, 0) };
     }
-    const el = 0.62 + pitch;
-    const az = 0.34 + yaw;
-    const reach = (depth * (this.tight ? 1.32 : portrait ? 2.5 : 1.66) + 8) * (1 + 0.1 * Math.max(0, 1.2 - this.camera.aspect));
-    const mid = new THREE.Vector3(0, 0, -depth * 0.46);
+    const el = 0.5 + pitch;
+    const az = 0.3 + yaw;
+    const reach = (depth * (this.tight ? 1.36 : portrait ? 2.85 : 1.7) + 8) * (1 + 0.1 * Math.max(0, 1.2 - this.camera.aspect));
+    const mid = new THREE.Vector3(0, 0, -depth * 0.52);
     return {
       pos: new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)).multiplyScalar(reach).add(mid),
       look: mid,
@@ -298,7 +391,7 @@ export class CrowdEngine {
     this.camera.fov = w < h ? 64 : 48;
     // Push the subject down and right, clear of the headline.
     const portrait = w < h;
-    this.camera.setViewOffset(w, h, portrait ? 0 : -w * (this.tight ? 0.04 : 0.09), -h * (this.tight ? 0.12 : portrait ? 0.1 : 0.09), w, h);
+    this.camera.setViewOffset(w, h, 0, -h * (this.tight ? 0.1 : portrait ? 0.075 : 0.06), w, h);
     this.camera.updateProjectionMatrix();
   }
 
@@ -343,7 +436,7 @@ export class CrowdEngine {
     this.aim();
 
     const high = this.camera.position.y;
-    this.camera.near = Math.max(0.05, high * 0.02);
+    this.camera.near = Math.max(0.15, high * 0.02);
     this.camera.far = Math.max(2_000, high * 60);
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
@@ -363,11 +456,17 @@ export class CrowdEngine {
     const sheetOnly = high * px > 0.9;
     const detailed = high * px < 0.13;
     const front = sheetOnly ? 0 : Math.min(this.near, Math.ceil(n));
-    this.people.instanceCount = detailed ? front : 0;
+    this.people.instanceCount = this.peopleShadows.instanceCount = detailed ? front : 0;
     this.cutoutsNear.instanceCount = detailed ? 0 : front;
     this.cutouts.instanceCount = sheetOnly ? 0 : Math.max(0, Math.min(this.far, Math.ceil(n)) - this.near);
     g.uInner.value = sheetOnly ? 0 : n > this.far ? crowdDepth(this.far) : 1e9;
     g.uDepth.value = depth;
+
+    this.standAtTheBack(n, depth);
+    this.placeSign(n, depth);
+    this.placeLandmark(depth);
+    this.drop.value.set(Math.max(16, depth * 1.7), Math.max(9, depth * 0.75), Math.max(0.16, depth * 0.011), bow);
+    this.confetti.visible = bow < 7;
 
     const major = niceStep(depth / 5);
     g.uMajor.value = major;
@@ -375,23 +474,135 @@ export class CrowdEngine {
     this.renderer.render(this.scene, this.camera);
   }
 
-  /** Numbers on the tape, and one familiar thing laid beside the crowd for scale. */
+  /**
+   * People are drawn from the front row back, up to a limit. In a bigger crowd than
+   * that, standing at the back means bringing the same people round to where we are.
+   */
+  private standAtTheBack(n: number, depth: number) {
+    const { x, y, z } = this.camera.position;
+    const away = Math.hypot(x, z);
+    const here = n > this.far && y < 60 && away > depth * 0.6;
+    const back = this.shared.uBack.value;
+    back.set(here ? -z / away : 1, here ? x / away : 0, here ? depth : 0, this.patchRadius);
+    if (here !== this.atBack) {
+      this.atBack = here;
+      const places = here ? (this.backPlaces ??= this.makeBackPlaces()) : this.frontPlaces;
+      const near = new THREE.InstancedBufferAttribute(places.subarray(0, this.near * 4), 4);
+      for (const g of [this.people, this.peopleShadows, this.cutoutsNear]) g.setAttribute("place", near);
+      this.cutouts.setAttribute("place", new THREE.InstancedBufferAttribute(places.subarray(this.near * 4), 4));
+    }
+    if (here) this.ground.uniforms.uInner.value = 0;
+  }
+
+  /** Two people per square metre in a half-disc, nearest to the middle of the back row first. */
+  private makeBackPlaces(): Float32Array {
+    const step = Math.SQRT1_2;
+    const reach = Math.ceil(this.patchRadius / step) + 2;
+    const spots: [x: number, y: number, d: number][] = [];
+    for (let row = 0; row < reach; row++)
+      for (let col = -reach; col <= reach; col++) {
+        const i = row * 4_096 + col + 2_048;
+        const px = (col + (hash(i, 1) - 0.5) * 0.4) * step;
+        const py = (row + 0.5 + (hash(i, 2) - 0.5) * 0.4) * step;
+        spots.push([px, py, px * px + py * py]);
+      }
+    spots.sort((a, b) => a[2] - b[2]);
+    const out = new Float32Array(this.far * 4);
+    for (let i = 0; i < this.far; i++) out.set([spots[i][0], spots[i][1], hash(i, 3), 0], i * 4);
+    return out;
+  }
+
+  /** The count stands behind the back row, as wide as the crowd (or as the screen allows). */
+  private placeSign(n: number, depth: number) {
+    const text = formatCount(n);
+    const s = this.sign;
+    if (text !== s.text) {
+      const ctx = s.canvas.getContext("2d")!;
+      const size = text.length > 9 ? 150 : 230;
+      const font = `800 ${size}px ${FONT()}`;
+      const style = () => {
+        ctx.font = font;
+        ctx.fontStretch = "expanded";
+        ctx.letterSpacing = `${-size * 0.035}px`;
+      };
+      style();
+      const m = ctx.measureText(text);
+      const w = Math.ceil(m.width + size * 0.12);
+      const h = Math.ceil(size * 0.92);
+      if (!s.tex || s.canvas.width !== w || s.canvas.height !== h) {
+        s.canvas.width = w;
+        s.canvas.height = h;
+        s.tex?.dispose();
+        s.tex = new THREE.CanvasTexture(s.canvas);
+        s.tex.colorSpace = THREE.NoColorSpace;
+        s.tex.anisotropy = 8;
+        this.signMap.value = s.tex;
+      }
+      style();
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = "#fff";
+      ctx.textBaseline = "alphabetic";
+      ctx.fillText(text, size * 0.05, size * 0.75); // digits stand on the ground line, commas hang below
+      // green counts inwards from the outline, for the chiselled edge
+      ctx.globalCompositeOperation = "source-atop";
+      ctx.lineJoin = "round";
+      for (let d = 9; d >= 1; d--) {
+        ctx.lineWidth = d * 2 * (size / 230);
+        ctx.strokeStyle = `rgb(255 ${Math.round((d / 10) * 255)} 255)`;
+        ctx.strokeText(text, size * 0.05, size * 0.75);
+      }
+      ctx.globalCompositeOperation = "source-over";
+      s.tex.needsUpdate = true;
+      s.text = text;
+      s.ratio = w / h;
+    }
+    const z = -(depth * 1.06 + 5);
+    const seen = 2 * Math.tan((this.camera.fov * Math.PI) / 360) * this.camera.aspect * (0.5 - z);
+    const width = Math.min(depth * 1.45 + 3, seen * 0.8, (depth * 0.3 + 2) * s.ratio);
+    const height = width / s.ratio;
+    this.signBox.value.set(width, height, z, height * 0.16);
+    this.signRaise.value = Math.max(1.2, height * 0.02);
+    this.signPull.value = this.camera.position.y < 40 ? Math.min(1, 1_500 / -z) : 1;
+  }
+
+  /** One familiar thing, at real size, standing by the left-hand edge of the crowd. */
+  private placeLandmark(depth: number) {
+    const index = LANDMARKS.findLastIndex((l) => l.from <= depth);
+    if (index !== (this.landmark?.index ?? -1)) {
+      this.landmark?.meshes.forEach((m) => {
+        this.scene.remove(m);
+        m.geometry.dispose();
+        (m.material as THREE.Material).dispose();
+      });
+      this.landmark = null;
+      if (index >= 0) {
+        const at = new THREE.Vector4(0, 0, 0, 0);
+        this.landmark = { index, since: this.time, at, meshes: this.addModel(LANDMARKS[index].build(), at) };
+      }
+    }
+    if (!this.landmark) return;
+    const { long, deep } = LANDMARKS[index];
+    const t = this.still ? 1 : Math.min(1, (this.time - this.landmark.since) / 0.7);
+    const pop = 1 + 2.7 * (t - 1) ** 3 + 1.7 * (t - 1) ** 2; // overshoots a little
+    const p = beside(depth, long, deep / 2);
+    this.landmark.at.set(p.x, p.y, p.turn, pop);
+  }
+
+  /** Numbers on the tape, and the name of the thing standing beside the crowd. */
   private paintLabels(major: number, depth: number) {
     const marks = Math.floor(depth / major - 0.75);
-    const ref = REFERENCES.findLast((r) => r.w < depth * 1.1) ?? null;
+    const ref = LANDMARKS.findLast((l) => l.from <= depth) ?? null;
     const key = `${major}|${marks}|${ref?.name}|${Math.round(Math.log(depth) * 40)}`;
     if (key === this.labelKey) return;
     this.labelKey = key;
     for (const child of [...this.labels.children] as THREE.Mesh[]) {
-      child.geometry.dispose();
-      (child.material as THREE.Material).dispose();
+      child.geometry.dispose(); // the material is cached with its texture
       this.labels.remove(child);
     }
     const edge = FAN / 2;
     const along = new THREE.Vector2(Math.sin(edge), -Math.cos(edge));
     const out = new THREE.Vector2(-along.y, along.x);
-    const put = (tex: THREE.Texture, w: number, h: number, x: number, z: number, turn: number) => {
-      const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false, toneMapped: false });
+    const put = (mat: THREE.Material, w: number, h: number, x: number, z: number, turn: number) => {
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h).rotateX(-Math.PI / 2).rotateY(turn), mat);
       mesh.position.set(x, 0, z);
       mesh.renderOrder = 1;
@@ -400,22 +611,19 @@ export class CrowdEngine {
     };
     const turn = Math.PI / 2 - edge;
     const label = (text: string, at: number, color: string) => {
-      const { tex, ratio } = textTexture(text, color);
+      const { mat, ratio } = labelFor(text, color);
       const h = major * Math.min(0.34, 0.8 / ratio);
       const off = 0.5 + major * 0.62;
-      put(tex, h * ratio, h, along.x * at + out.x * off, along.y * at + out.y * off, turn);
+      put(mat, h * ratio, h, along.x * at + out.x * off, along.y * at + out.y * off, turn);
     };
     for (let i = 1; i <= marks; i++) label(formatLength(i * major), i * major, INK);
     label(formatLength(depth), depth, RED);
 
     if (ref) {
-      const { tex, ratio } = refTexture(ref);
-      const w = ref.w * 1.02;
-      const h = w / ratio;
-      // lay it along the left-hand edge
-      const at = Math.max(depth * 0.55, ref.w * 0.55);
-      const off = h / 2 + Math.max(0.8, depth * 0.05);
-      put(tex, w, h, -along.x * at - out.x * off, along.y * at + out.y * off, -turn);
+      const { mat, ratio } = labelFor(ref.name, INK);
+      const w = Math.min(Math.max(ref.long * 0.8, depth * 0.3), depth * 0.6);
+      const p = beside(depth, ref.long, ref.deep + Math.max(w / ratio, depth * 0.03));
+      put(mat, w, w / ratio, p.x, p.y, p.turn);
     }
   }
 
@@ -468,17 +676,10 @@ function niceStep(v: number): number {
 
 const FONT = () => getComputedStyle(document.documentElement).getPropertyValue("--font-archivo") || "sans-serif";
 
-function toTexture(canvas: HTMLCanvasElement) {
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.NoColorSpace;
-  tex.anisotropy = 8;
-  return { tex, ratio: canvas.width / canvas.height };
-}
-
-const textCache = new Map<string, { tex: THREE.Texture; ratio: number }>();
-function textTexture(text: string, color: string) {
+const labelCache = new Map<string, { mat: THREE.MeshBasicMaterial; ratio: number }>();
+function labelFor(text: string, color: string) {
   const key = text + color;
-  const hit = textCache.get(key);
+  const hit = labelCache.get(key);
   if (hit) return hit;
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d")!;
@@ -490,50 +691,26 @@ function textTexture(text: string, color: string) {
   ctx.fillStyle = color;
   ctx.textBaseline = "middle";
   ctx.fillText(text, 6, 60);
-  const made = toTexture(canvas);
-  if (textCache.size > 200) {
-    textCache.forEach((t) => t.tex.dispose());
-    textCache.clear();
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.NoColorSpace;
+  map.anisotropy = 8;
+  if (labelCache.size > 200) {
+    labelCache.forEach(({ mat }) => {
+      mat.map?.dispose();
+      mat.dispose();
+    });
+    labelCache.clear();
   }
-  textCache.set(key, made);
+  const mat = new THREE.MeshBasicMaterial({ map, transparent: true, depthTest: false, depthWrite: false, toneMapped: false });
+  const made = { mat, ratio: canvas.width / canvas.height };
+  labelCache.set(key, made);
   return made;
 }
 
-/** Things people know the size of, in metres, seen from above. */
-const REFERENCES = [
-  { name: "London bus", w: 11.2, h: 2.55 },
-  { name: "Football pitch", w: 105, h: 68 },
-  { name: "Central Park", w: 4_000, h: 800 },
-];
-function refTexture(ref: (typeof REFERENCES)[number]) {
-  const hit = textCache.get(ref.name);
-  if (hit) return hit;
-  const canvas = document.createElement("canvas");
-  canvas.width = 1024;
-  canvas.height = Math.round((1024 * ref.h) / ref.w);
-  const { width: w, height: h } = canvas;
-  const ctx = canvas.getContext("2d")!;
-  ctx.lineWidth = 8;
-  ctx.strokeStyle = ctx.fillStyle = "#FFFDF5";
-  ctx.strokeRect(6, 6, w - 12, h - 12);
-  let size = Math.min(h * 0.34, 96);
-  if (ref.name === "Football pitch") {
-    const m = w / ref.w;
-    ctx.beginPath();
-    ctx.moveTo(w / 2, 6);
-    ctx.lineTo(w / 2, h - 6);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(w / 2, h / 2, 9.15 * m, 0, 7);
-    ctx.stroke();
-    for (const x of [6, w - 6 - 16.5 * m]) ctx.strokeRect(x, h / 2 - 20.15 * m, 16.5 * m, 40.3 * m);
-    size = 60;
-  }
-  ctx.font = `800 ${size}px ${FONT()}`;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText(ref.name, w / 2, ref.name === "Football pitch" ? h * 0.12 : h * 0.54);
-  const made = toTexture(canvas);
-  textCache.set(ref.name, made);
-  return made;
+/** A spot along the left-hand edge of the crowd, `off` metres clear of it. */
+function beside(depth: number, long: number, off: number) {
+  const edge = FAN / 2;
+  const u = Math.max(depth * 0.55, long * 0.55);
+  const v = off + Math.max(0.8, depth * 0.05);
+  return { x: -Math.sin(edge) * u - Math.cos(edge) * v, y: -Math.cos(edge) * u + Math.sin(edge) * v, turn: edge - Math.PI / 2 };
 }

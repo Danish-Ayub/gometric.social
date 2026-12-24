@@ -1,5 +1,5 @@
 import type { CrowdEngine } from "./engine.ts";
-import { formatCount, unitLabel, type Unit } from "./crowd.ts";
+import { unitLabel, type Unit } from "./crowd.ts";
 import { INK, RED } from "./palette.ts";
 
 export interface Caption {
@@ -10,23 +10,24 @@ export interface Caption {
 
 const family = () => getComputedStyle(document.documentElement).getPropertyValue("--font-archivo") || "sans-serif";
 
-function drawCaption(ctx: CanvasRenderingContext2D, w: number, h: number, cap: Caption, count: number) {
+/** The number itself stands in the scene, so this only says whose crowd it is and where to get one. */
+function drawCaption(ctx: CanvasRenderingContext2D, w: number, cap: Caption, count: number) {
   const u = w / 1280;
+  const y = 74 * u;
   ctx.fillStyle = INK;
   ctx.textBaseline = "alphabetic";
   ctx.textAlign = "left";
-  ctx.fontStretch = "expanded";
-  ctx.font = `800 ${100 * u}px ${family()}`;
-  ctx.fillText(formatCount(count), 48 * u, 128 * u);
   ctx.fontStretch = "normal";
-  ctx.font = `600 ${36 * u}px ${family()}`;
+  ctx.font = `700 ${38 * u}px ${family()}`;
   const who = unitLabel(cap.unit, count);
-  ctx.fillText(cap.by ? `${who} of @${cap.by}, at true scale` : `${who}, at true scale`, 53 * u, 178 * u);
-  ctx.font = `700 ${32 * u}px ${family()}`;
+  ctx.fillText(cap.by ? `${who} of @${cap.by}, at true scale` : `${who}, at true scale`, 48 * u, y);
   ctx.textAlign = "right";
-  ctx.fillText("gometric.social", w - 48 * u, 74 * u);
+  ctx.fontStretch = "expanded";
+  ctx.font = `800 ${30 * u}px ${family()}`;
+  ctx.fillText("gometric.social", w - 48 * u, y);
+  const wide = ctx.measureText("gometric.social").width;
   ctx.fillStyle = RED;
-  ctx.fillRect(w - 48 * u - ctx.measureText("gometric.social").width, 84 * u, ctx.measureText("gometric.social").width, 5 * u);
+  ctx.fillRect(w - 48 * u - wide, y + 11 * u, wide, 5 * u);
 }
 
 export function save(blob: Blob, name: string) {
@@ -52,7 +53,7 @@ export async function makeImage(engine: CrowdEngine, cap: Caption): Promise<Blob
   await engine.film(w, h, async (frame) => {
     ctx.drawImage(frame({ dt: 0, count: cap.count }), 0, 0);
   });
-  drawCaption(ctx, w, h, cap, cap.count);
+  drawCaption(ctx, w, cap, cap.count);
   return new Promise((ok, no) => canvas.toBlob((b) => (b ? ok(b) : no(new Error("Couldn't make the image"))), "image/png"));
 }
 
@@ -97,7 +98,7 @@ export async function makeVideo(
       const count = Math.max(1, Math.round(Math.exp(Math.log(cap.count) * (1 - (1 - arriving) ** 2.2))));
       const shot = frame({ dt: 1 / fps, count: arriving >= 1 ? cap.count : count, view: i === Math.round(3.9 * fps) ? "drone" : undefined });
       ctx.drawImage(shot, 0, 0);
-      drawCaption(ctx, w, h, cap, arriving >= 1 ? cap.count : count);
+      drawCaption(ctx, w, cap, arriving >= 1 ? cap.count : count);
       await video.add(t, 1 / fps);
       if (i % 5 === 0) {
         onProgress(i / total);

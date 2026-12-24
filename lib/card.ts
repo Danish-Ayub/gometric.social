@@ -2,7 +2,7 @@ import { FAN, crowdDepth, hash, standAt } from "./crowd.ts";
 import { HAIRS, INK, RED, SHIRTS, SKINS, SKY, TAPE, TAPE_DARK } from "./palette.ts";
 
 /** The share-card crowd as SVG: same positions as the 3D scene, seen from above the stage. */
-export function crowdSvg(n: number, w: number, h: number): string {
+export function crowdSvg(n: number, w: number, h: number): { ground: string; people: string; back: number } {
   const depth = crowdDepth(n);
   const drawn = Math.min(n, 5_000);
   const size = Math.sqrt(n / drawn) * (n > drawn ? 0.85 : 1); // each figure stands in for size² people once they'd be dots anyway
@@ -19,11 +19,11 @@ export function crowdSvg(n: number, w: number, h: number): string {
     const dz = eye.z - z;
     const zc = dz * c - dy * s;
     const yc = dz * s + dy * c;
-    return { x: w * 0.575 + (x / zc) * focal, y: h * 0.66 - (yc / zc) * focal, k: focal / zc };
+    return { x: w * 0.5 + (x / zc) * focal, y: h * 0.72 - (yc / zc) * focal, k: focal / zc };
   };
 
   const parts: string[] = [];
-  const horizon = h * 0.66 - Math.tan(el) * focal;
+  const horizon = h * 0.72 - Math.tan(el) * focal;
   parts.push(`<rect width="${w}" height="${h}" fill="${TAPE}"/>`);
   if (horizon > 0) parts.push(`<rect width="${w}" height="${horizon.toFixed(0)}" fill="${SKY}"/>`);
 
@@ -78,6 +78,7 @@ export function crowdSvg(n: number, w: number, h: number): string {
   }
   const mid = project(0, 0, -depth * 0.5);
   parts.push(`<path d="${shadows}" stroke="${TAPE_DARK}" stroke-width="${dot(Math.max(0.36 * mid.k * size, 1))}" stroke-linecap="round" fill="none"/>`);
+  const ground = parts.splice(0);
   people.sort((a, b) => a.z - b.z);
   parts.push(`<g stroke-linecap="round">${people.map((p) => p.svg).join("")}</g>`);
 
@@ -90,5 +91,7 @@ export function crowdSvg(n: number, w: number, h: number): string {
       `<path d="M${dot(you.x)} ${dot(you.y)}v${dot(-1.05 * k)}" stroke="${RED}" stroke-width="${dot(0.46 * k)}" stroke-linecap="round"/>` +
       `<circle cx="${dot(you.x)}" cy="${dot(you.y - 1.45 * k)}" r="${dot(0.19 * k)}" fill="${HAIRS[0]}"/>`,
   );
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${parts.join("")}</svg>`;
+  const svg = (body: string[]) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${body.join("")}</svg>`;
+  return { ground: svg(ground), people: svg(parts), back: project(0, 0, -depth * 1.04).y };
 }

@@ -1,11 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type FormEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent } from "react";
 import { UNITS, formatCount, parseCount, parseHandle, sharePath, unitLabel, type Unit } from "@/lib/crowd";
 import type { CrowdEngine, View } from "@/lib/engine";
 import { factsFor, placeLine } from "@/lib/facts";
-import { MILESTONES, countTitle } from "@/lib/seo";
+import { MILESTONES, MILESTONE_NOTES, countTitle } from "@/lib/seo";
 import { AUTHOR, FOLLOW_URL, REPO_URL, SITE } from "@/lib/site";
+import { BackRow } from "./BackRow";
+import { Icon } from "./icons";
 import { Tape } from "./Tape";
 
 const VIEWS: { id: View; label: string }[] = [
@@ -221,6 +223,7 @@ export function Experience({ count: initial, by: initialBy, unit: initialUnit, t
 
         <header>
           <a className="wordmark" href="/">gometric</a>
+          <h1>{heading}</h1>
           <nav>
             <a href={REPO_URL}>Source</a>
             <a className="follow" href={FOLLOW_URL}>Follow @{AUTHOR}</a>
@@ -228,11 +231,11 @@ export function Experience({ count: initial, by: initialBy, unit: initialUnit, t
         </header>
 
         <form className="ask" onSubmit={submit}>
-          <h1>{heading}</h1>
+          <div className="bar">
           <input
             ref={field}
             className="number"
-            style={{ "--chars": Math.max(3, number.length) } as React.CSSProperties}
+            style={{ "--chars": Math.max(3, number.length) } as CSSProperties}
             value={number}
             inputMode="text"
             autoComplete="off"
@@ -250,7 +253,6 @@ export function Experience({ count: initial, by: initialBy, unit: initialUnit, t
               setDraft(e.target.value);
             }}
           />
-          <div className="row">
             <select
               value={unit}
               aria-label="What are you counting?"
@@ -262,7 +264,6 @@ export function Experience({ count: initial, by: initialBy, unit: initialUnit, t
             >
               {UNITS.map((u) => <option key={u}>{u}</option>)}
             </select>
-            <span>of</span>
             <input
               className="handle"
               value={handle}
@@ -280,34 +281,38 @@ export function Experience({ count: initial, by: initialBy, unit: initialUnit, t
             />
             <button className="go">Bring them out</button>
           </div>
-          <p className="line" role="status">
-            {bad ? "That's not a number of people. Try 738, 12.5k or 1.2m." : placeLine(live)}
-          </p>
-          {guest && (
-            <button type="button" className="yours" onClick={bringYours}>
-              This is @{initialBy}&rsquo;s crowd. See yours
-            </button>
-          )}
+          <div className="under">
+            <p className="line" role="status">
+              {bad ? "That's not a number of people. Try 738, 12.5k or 1.2m." : placeLine(live)}
+            </p>
+            {guest && <button type="button" className="yours" onClick={bringYours}>See your own crowd</button>}
+          </div>
         </form>
 
-        <div className="controls">
-          <div className="views" role="group" aria-label="Where to stand">
-            {VIEWS.map((v) => (
-              <button key={v.id} type="button" aria-pressed={view === v.id} onClick={() => look(v.id)}>{v.label}</button>
-            ))}
-          </div>
-          <button type="button" className="bow" onClick={bow}>Take a bow</button>
-          <div className="share">
-            <button type="button" onClick={saveVideo} disabled={!ready || filming !== null}>
-              {filming === null ? "Save video" : `Filming ${Math.round(filming * 100)}%`}
-            </button>
-            <button type="button" onClick={saveImage} disabled={!ready || filming !== null}>Save image</button>
-            <a className="post" href={post} target="_blank" rel="noopener" onClick={() => setNote({ text: "Save the video too. Posts with it land better.", follow: true })}>
-              Post on X
-            </a>
+        <div className="deck">
+          <Tape count={live} label={unitLabel(unit, live)} onScrub={scrub} />
+          <div className="controls">
+            <div className="views" role="group" aria-label="Where to stand">
+              {VIEWS.map((v) => (
+                <button key={v.id} type="button" aria-pressed={view === v.id} onClick={() => look(v.id)}>
+                  <Icon name={v.id} /> {v.label}
+                </button>
+              ))}
+            </div>
+            <button type="button" className="bow" onClick={bow}>Take a bow</button>
+            <div className="share">
+              <button type="button" onClick={saveVideo} disabled={!ready || filming !== null}>
+                <Icon name="video" /> {filming === null ? "Save video" : `Filming ${Math.round(filming * 100)}%`}
+              </button>
+              <button type="button" onClick={saveImage} disabled={!ready || filming !== null}>
+                <Icon name="image" /> Save image
+              </button>
+              <a className="post" href={post} target="_blank" rel="noopener" onClick={() => setNote({ text: "Save the video too. Posts with it land better.", follow: true })}>
+                <Icon name="x" /> Post
+              </a>
+            </div>
           </div>
         </div>
-        <Tape count={live} label={unitLabel(unit, live)} onScrub={scrub} />
 
         {note && (
           <div className="note" role="status">
@@ -323,13 +328,15 @@ export function Experience({ count: initial, by: initialBy, unit: initialUnit, t
       </section>
 
       <section className="facts" aria-label="The numbers">
-        <h2>{formatCount(live)} {unitLabel(unit, live)}, in metric</h2>
+        <h2>{formatCount(count)} {unitLabel(unit, count)}, measured</h2>
+        {MILESTONE_NOTES[count] && <p className="lead">{MILESTONE_NOTES[count]}</p>}
         <dl>
-          {factsFor(live).map((f) => (
+          {factsFor(count).map((f) => (
             <div key={f.title}>
               <dt>{f.title}</dt>
               <dd>
                 <strong>{f.value}</strong>
+                <Rule ratio={f.ratio} />
                 <span>{f.note}</span>
               </dd>
             </div>
@@ -337,17 +344,17 @@ export function Experience({ count: initial, by: initialBy, unit: initialUnit, t
         </dl>
       </section>
 
+      <section className="join">
+        <h2>There&rsquo;s room in my back row</h2>
+        <p>
+          I made this because 200 followers feels like nothing until you see 200 people standing in front of you. I&rsquo;m filling a crowd of my
+          own, one person at a time.
+        </p>
+        <a className="big-follow" href={FOLLOW_URL}><Icon name="x" /> Follow @{AUTHOR}</a>
+        <BackRow />
+      </section>
+
       <footer>
-        <div>
-          <h2>Everyone starts with one person in the front row</h2>
-          <p>
-            A follower count is a small number on a screen, so 200 feels like nothing. Then you see 200 people standing in front of you. This page
-            draws every one of them at real size, so you can see who you&rsquo;ve been talking to.
-          </p>
-          <p>
-            <a className="big-follow" href={FOLLOW_URL}>Follow @{AUTHOR} on X</a>
-          </p>
-        </div>
         <div>
           <h2>How it&rsquo;s measured</h2>
           <p>
@@ -360,14 +367,25 @@ export function Experience({ count: initial, by: initialBy, unit: initialUnit, t
           </p>
         </div>
         <nav aria-label="Milestones">
-          <h2>What does it look like?</h2>
+          <h2>See another crowd</h2>
           <ul>
             {MILESTONES.map((n) => (
               <li key={n}><a href={`/${n}`}>{formatCount(n)} followers</a></li>
             ))}
           </ul>
+          <p><a href="/crowd-sizes">Compare every crowd size in one table</a></p>
         </nav>
       </footer>
     </main>
+  );
+}
+
+/** A strip of tape: each mark is one of the thing it's compared with. */
+function Rule({ ratio }: { ratio: number }) {
+  const whole = Math.max(1, ratio);
+  return (
+    <div className="rule" aria-hidden style={{ "--fill": `${Math.min(1, ratio) * 100}%`, "--unit": `${100 / whole}%` } as CSSProperties}>
+      <i />
+    </div>
   );
 }

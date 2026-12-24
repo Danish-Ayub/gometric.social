@@ -37,6 +37,7 @@ const AREAS: Ref[] = [
   [12.5, "a parking space"],
   [261, "a tennis court"],
   [7_140, "a football pitch"],
+  [490_000, "Vatican City"],
   [3_410_000, "Central Park"],
   [59_100_000, "Manhattan"],
   [1_572_000_000, "Greater London"],
@@ -51,14 +52,24 @@ const WEIGHTS: Ref[] = [
   [6_000_000_000, "the Great Pyramid"],
 ];
 
+const TIMES: Ref[] = [
+  [3, "one handshake"],
+  [240, "a pop song"],
+  [5_400, "a football match"],
+  [86_400, "a whole day"],
+  [2_629_800, "a month"],
+  [31_557_600, "a year"],
+  [2_300_000_000, "a lifetime"],
+];
+
 const round = (v: number) => (v >= 100 ? formatCount(v) : v >= 10 ? String(Math.round(v)) : String(Number(v.toFixed(1))));
 
-function compare(value: number, refs: Ref[]): string {
+function compare(value: number, refs: Ref[]): { ratio: number; note: string } {
   const [size, name] = [...refs].reverse().find(([s]) => s <= value) ?? refs[0];
-  const times = value / size;
-  if (times < 0.95) return `${Math.max(1, Math.round(times * 100))}% of ${name}`;
-  if (times < 1.05) return `about the same as ${name}`;
-  return `${round(times)} × ${name}`;
+  const ratio = value / size;
+  if (ratio < 0.95) return { ratio, note: `${Math.max(1, Math.round(ratio * 100))}% of ${name}` };
+  if (ratio < 1.05) return { ratio, note: `about the same as ${name}` };
+  return { ratio, note: `${round(ratio)} × ${name}` };
 }
 
 export function formatLength(m: number): string {
@@ -86,14 +97,16 @@ export interface Fact {
   title: string;
   value: string;
   note: string;
+  /** How many of the thing in the note this is. */
+  ratio: number;
 }
 
 export function factsFor(n: number): Fact[] {
   return [
-    { title: "Floor they stand on", value: formatArea(n * AREA_PER_PERSON), note: compare(n * AREA_PER_PERSON, AREAS) },
-    { title: "Queue to meet you", value: formatLength(n * 0.5), note: compare(n * 0.5, LENGTHS) },
-    { title: "Combined weight", value: formatWeight(n * 62), note: compare(n * 62, WEIGHTS) },
-    { title: "Shaking every hand", value: formatTime(n * 3), note: "at 3 seconds each, no breaks" },
+    { title: "How much space do they take up?", value: formatArea(n * AREA_PER_PERSON), ...compare(n * AREA_PER_PERSON, AREAS) },
+    { title: "How long is the queue to meet you?", value: formatLength(n * 0.5), ...compare(n * 0.5, LENGTHS) },
+    { title: "How much do they weigh together?", value: formatWeight(n * 62), ...compare(n * 62, WEIGHTS) },
+    { title: "How long to shake every hand, at 3 seconds each?", value: formatTime(n * 3), ...compare(n * 3, TIMES) },
   ];
 }
 
