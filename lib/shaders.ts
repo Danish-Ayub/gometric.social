@@ -68,7 +68,6 @@ uniform float uShadow;
 uniform float uYou;
 uniform float uLift;             // floor height, for whoever is on stage
 uniform float uBow;
-uniform float uSolo;             // 1 when you're in shot, 0 when we're looking over your head
 varying vec3 vColor;
 varying vec3 vNormal2;
 varying float vDist;
@@ -76,53 +75,93 @@ varying vec3 vBody;              // where on the body, before any posing
 varying vec3 vHair;
 varying vec3 vLook;              // is a face, shirt pattern, glasses or beard
 
-mat2 rot(float a) { float c = cos(a), s = sin(a); return mat2(c, s, -s, c); }
+const vec3 HEAD = vec3(0.0, 1.575, 0.0);
+const float ELBOW = 0.27;
+
+// Joints. A limb hangs along -y: swing it forward, out to the side, or across the body.
+vec3 forward(vec3 v, float a) { float c = cos(a), s = sin(a); return vec3(v.x, v.y * c + v.z * s, v.z * c - v.y * s); }
+vec3 outward(vec3 v, float a) { float c = cos(a), s = sin(a); return vec3(v.x * c - v.y * s, v.x * s + v.y * c, v.z); }
+vec3 across(vec3 v, float a) { float c = cos(a), s = sin(a); return vec3(v.x * c + v.z * s, v.y, v.z * c - v.x * s); }
+
+struct Arm { float lift, swing, bend, flick, cross; };   // shoulder out, shoulder forward, elbow forward, elbow out, towards the middle
+Arm blend(Arm a, Arm b, float t) {
+  return Arm(mix(a.lift, b.lift, t), mix(a.swing, b.swing, t), mix(a.bend, b.bend, t), mix(a.flick, b.flick, t), mix(a.cross, b.cross, t));
+}
+
+/** Hair is one grid (angle round the head, distance down from the crown) shaped into every style. */
+vec3 comb(vec2 g, float style, out vec3 n) {
+  float f = cos(g.x);
+  float brow = smoothstep(0.1, 0.8, f);
+  float nape = 1.0 - smoothstep(-0.75, 0.05, f);
+  float r = 0.170, front = 1.06 + 0.10 * sin(g.x * 2.0 + 0.6), side = 1.62, back = 2.10, fall = 0.0, top = 0.0;
+  if (style < 0.07) r = 0.12;                                                              // bald
+  else if (style < 0.17) { front = 1.36; side = 1.48; back = 1.66; r = 0.173; }            // cap
+  else if (style < 0.23) { front = 1.22; side = 1.52; back = 1.78; r = 0.178; top = 0.03; } // beanie
+  else if (style < 0.44) top = 0.012;                                                      // short
+  else if (style < 0.51) { r = 0.222; front = 1.12; side = 1.70; back = 2.05; }            // afro
+  else if (style < 0.60) { front = 1.00; side = 1.45; back = 1.95; r = 0.165; }            // tied up
+  else if (style < 0.78) { side = 1.62; back = 1.80; fall = 0.30; r = 0.174; }             // long
+  else if (style < 0.88) { front = 1.12; side = 1.62; back = 1.80; fall = 0.13; r = 0.180; } // bob
+  else { front = 0.98; side = 1.50; top = 0.035; }                                         // quiff
+  float down = min(g.y / 0.9, 1.0) * mix(mix(side, back, nape), front, brow);
+  if (g.y > 0.95) r = 0.13;                                                                // tuck the edge under
+  n = vec3(sin(down) * sin(g.x), cos(down), sin(down) * cos(g.x));
+  vec3 p = HEAD + n * vec3(r, r * 1.05, r);
+  p.y += top * n.y * smoothstep(0.3, 1.0, n.y) * (style > 0.88 ? 1.0 + 0.8 * n.z : 1.0);
+  float k = smoothstep(0.55, 0.92, g.y) * (1.0 - brow);
+  p.y -= fall * k;
+  p.xz *= 1.0 + 0.10 * k * step(0.01, fall);
+  if (fall > 0.0) n = normalize(mix(n, vec3(n.x, 0.1, n.z), k));
+  return p;
+}
 
 void main() {
   float seed = place.z;
   vec3 p = position;
   vec3 n = normal;
-  float style = uYou > 0.5 ? 0.5 : rnd(seed, 21.0);
-  bool isHair = part > 2.5 && part < 3.5;
-  bool cap = style > 0.08 && style < 0.2;
-  if (isHair && style > 0.5 && style < 0.6) p = vec3(0.0, 1.62, -0.01) + (p - vec3(0.0, 1.62, -0.01)) * 1.3;   // afro
-  if (isHair && style < 0.08) p = mix(vec3(0.0, 1.58, 0.0), p, 0.6);                    // bald
-  if (isHair && style > 0.66 && p.y < 1.63 && p.z < 0.05) p.y -= 0.12 + 0.16 * rnd(seed, 22.0); // long
-  bool waves = rnd(seed, 7.0) > 0.86 && uYou < 0.5;
-  bool worn = part < 5.3 || part > 10.5 || (part > 7.5 && part < 8.5)                    // shoes and neck: everyone
-           || (part < 5.5 && waves && rnd(seed, 25.0) < 0.55)                            // phone
-           || (part > 8.5 && part < 9.5 && style > 0.6 && style < 0.72)                   // bun
-           || (part > 9.5 && part < 10.5 && cap);                                         // peak
-  if (!worn) p = vec3(0.0, 1.5, 0.0);
-  vBody = position;
-  vLook = vec3(part > 1.5 && part < 2.5 ? 1.0 : 0.0, part > 0.5 && part < 1.5 && uYou < 0.5 ? rnd(seed, 23.0) : 0.5, rnd(seed, 26.0));
+  float style = uYou > 0.5 ? 0.3 : rnd(seed, 21.0);
+  bool hat = style > 0.07 && style < 0.23;
+  if (part > 2.5 && part < 3.5) p = comb(position.xy, style, n);
+  float act = rnd(seed, 7.0);
+  bool waves = act > 0.90 && uYou < 0.5;
+  bool films = act > 0.82 && act < 0.90 && uYou < 0.5;
+  if ((part > 5.3 && part < 5.5 && !films) || (part > 8.5 && part < 9.5 && (style < 0.51 || style > 0.60))
+      || (part > 9.5 && part < 10.5 && (style < 0.07 || style > 0.17))) p = vec3(0.0, 1.5, 0.0);
+  vBody = p;
+  vLook = vec3(part > 1.5 && part < 2.5 ? 1.0 : 0.0, part > 0.5 && part < 1.5 && uYou < 0.5 ? rnd(seed, 23.0) : 0.5, uYou > 0.5 ? 0.5 : rnd(seed, 26.0));
 
-  {
-    bool arm = part > 3.5 && part < 5.5;
-    if (arm) {
-      float side = part < 4.5 ? -1.0 : 1.0;
-      float waver = (waves ? 1.0 : 0.0) * step(0.0, side);
-      float up = max(waver, uCheer * step(0.18, rnd(seed, 8.0)) * (1.0 - uYou));
-      up = max(up, uYou * uSolo * uCheer * (1.0 - uBow));
-      float a = up * (2.75 + 0.25 * sin(uTime * 8.0 + seed * 40.0));
-      vec3 pivot = vec3(side * 0.225, 1.36, 0.0);
-      p -= pivot;
-      p.yz = rot(-a) * p.yz;
-      n.yz = rot(-a) * n.yz;
-      float splay = side * up * (0.22 + 0.18 * sin(uTime * 6.0 + seed * 25.0));
-      p.xy = rot(-splay) * p.xy;
-      p += pivot;
-    }
-    if (p.y > 0.8 && uYou > 0.5) {
-      float b = uBow * 1.15;
-      p.y -= 0.8; p.yz = rot(-b) * p.yz; n.yz = rot(-b) * n.yz; p.y += 0.8;
-    }
-    float tall = uYou > 0.5 ? 1.05 : 0.9 + 0.2 * rnd(seed, 1.0);
-    p *= tall;
-    p.x += sin(uTime * (0.8 + seed) + seed * 50.0) * 0.025 * p.y;
-    if (uYou < 0.5) { p.y += hop(seed); p *= popIn(place.w); }
-    p.y += uLift;
+  if (part > 3.5 && part < 5.5) {
+    float side = part < 4.5 ? -1.0 : 1.0;
+    float beat = uTime * (5.5 + 2.0 * rnd(seed, 3.0)) + seed * 40.0;
+    Arm pose = Arm(0.10 + 0.06 * rnd(seed, 28.0), 0.04, 0.30 + 0.25 * rnd(seed, 29.0), 0.0, 0.12);
+    if (waves && side > 0.0) pose = Arm(2.25, 0.15, 0.0, 0.45 + 0.35 * sin(beat), 0.0);
+    if (films && side > 0.0) pose = Arm(2.65, 0.35, 0.25, 0.30, 0.0);
+    Arm glad = Arm(2.50 + 0.12 * sin(beat), 0.12, 0.10, 0.28 + 0.18 * sin(beat + side), 0.0);            // hands up
+    if (rnd(seed, 8.0) < 0.45) glad = Arm(0.12, 0.95, 1.05, 0.0, 0.42 + 0.20 * sin(beat * 1.7));        // clapping
+    if (uYou < 0.5 && !(films && side > 0.0)) pose = blend(pose, glad, uCheer);
+    if (uYou > 0.5) pose = blend(Arm(1.62 + 0.05 * sin(uTime * 1.3), 0.12, 0.0, 0.42 + 0.06 * sin(uTime * 1.3 + 1.0), 0.0), Arm(0.3, 0.1, 0.2, 0.0, 0.0), smoothstep(0.0, 0.35, uBow));
+    vec3 shoulder = vec3(side * 0.205, 1.305, 0.0);
+    p -= shoulder;
+    float past = smoothstep(ELBOW - 0.05, ELBOW + 0.05, -p.y);
+    p.y += ELBOW;
+    p = outward(forward(p, pose.bend * past), pose.flick * past * side);
+    n = outward(forward(n, pose.bend * past), pose.flick * past * side);
+    p.y -= ELBOW;
+    p = outward(across(forward(p, pose.swing), -pose.cross * side), pose.lift * side) + shoulder;
+    n = outward(across(forward(n, pose.swing), -pose.cross * side), pose.lift * side);
   }
+  if (p.y > 0.8 && uYou > 0.5) {
+    float b = uBow * 1.15;
+    p.y -= 0.8;
+    p = vec3(p.x, p.y * cos(b) - p.z * sin(b), p.z * cos(b) + p.y * sin(b));
+    n = vec3(n.x, n.y * cos(b) - n.z * sin(b), n.z * cos(b) + n.y * sin(b));
+    p.y += 0.8;
+  }
+  float tall = uYou > 0.5 ? 1.06 : 0.92 + 0.16 * rnd(seed, 1.0);
+  p *= tall;
+  p.x += sin(uTime * (0.8 + seed) + seed * 50.0) * 0.018 * p.y;
+  if (uYou < 0.5) { p.y += hop(seed); p *= popIn(place.w); }
+  p.y += uLift;
 
   // face the stage
   vec2 at = uYou > 0.5 ? place.xy : spot(place.xy);
@@ -135,15 +174,18 @@ void main() {
   if (uShadow > 0.5) { p.xz += SUN * p.y; p.y = 0.0; }
 
   float t = part;
+  vec3 top = uYou > 0.5 ? RED : shirt(rnd(seed, 12.0));
+  vec3 flesh = skin(rnd(seed, 13.0));
   vHair = hair(rnd(seed, 14.0));
-  if (t > 5.3 && t < 5.5) vColor = INK;
-  else if (t > 7.5 && t < 8.5) vColor = mix(INK, vec3(0.96, 0.94, 0.88), step(0.55, rnd(seed, 27.0)));
-  else if (t > 8.5 && t < 9.5) vColor = vHair;
-  else if (t > 9.5 && t < 10.5) vColor = shirt(rnd(seed, 24.0)) * 0.86;
-  else if (t > 10.5) vColor = skin(rnd(seed, 13.0)) * 0.86;
-  else vColor = t < 0.5 ? trouser(rnd(seed, 11.0)) : t < 1.5 || abs(t - 4.0) < 0.1 || abs(t - 5.0) < 0.1 ? shirt(rnd(seed, 12.0))
-         : t < 2.5 || (t > 3.5 && t < 5.5) ? skin(rnd(seed, 13.0)) : t < 3.5 ? (cap ? shirt(rnd(seed, 24.0)) : vHair) : INK;
-  if (uYou > 0.5 && (abs(t - 1.0) < 0.1 || abs(t - 4.0) < 0.1 || abs(t - 5.0) < 0.1)) vColor = RED;
+  if (t < 0.5) vColor = uYou > 0.5 ? INK * 1.6 : trouser(rnd(seed, 11.0));
+  else if (t < 1.5 || abs(t - 4.0) < 0.1 || abs(t - 5.0) < 0.1) vColor = top;
+  else if (t < 2.5 || abs(t - 4.25) < 0.1 || abs(t - 5.25) < 0.1) vColor = flesh;
+  else if (t < 3.5) vColor = hat ? shirt(rnd(seed, 24.0)) : vHair;
+  else if (t < 5.5) vColor = INK;
+  else if (t < 8.5) vColor = mix(INK * 1.3, vec3(0.97, 0.95, 0.90), step(0.4, rnd(seed, 27.0)));
+  else if (t < 9.5) vColor = vHair;
+  else if (t < 10.5) vColor = shirt(rnd(seed, 24.0)) * 0.88;
+  else vColor = flesh * vec3(0.95, 0.90, 0.88);
   vNormal2 = n;
   vec4 mv = viewMatrix * vec4(p, 1.0);
   vDist = length(mv.xyz);
@@ -163,35 +205,37 @@ uniform float uCheer;
 void main() {
   if (uShadow > 0.5) { gl_FragColor = vec4(fogged(SHADE, vDist), 1.0); return; }
   vec3 n = normalize(vNormal2);
-  float key = max(dot(n, normalize(vec3(-0.95, 1.1, 0.42))), 0.0);
-  float bounce = max(-n.y, 0.0);
   vec3 base = vColor;
-  vec3 other = mix(vec3(1.0, 0.99, 0.96), INK, step(1.8, dot(base, vec3(1.0))));
   float pattern = vLook.y;
-  if (pattern > 0.84 && fract(vBody.y * 7.5) > 0.55) base = other;                                  // stripes
-  if (pattern < 0.14 && vBody.z > 0.0 && abs(vBody.x) < 0.02 + 0.07 * smoothstep(0.95, 1.42, vBody.y)) base = other; // open jacket
-  if (pattern > 0.14 && pattern < 0.25 && vBody.y > 1.14 && vBody.y < 1.26) base = other;           // chest band
-  if (vLook.x > 0.5 && vBody.z > 0.015) {
-    vec2 f = vBody.xy - vec2(0.0, 1.587);
+  vec3 other = mix(vec3(1.0, 0.99, 0.96), INK, step(1.8, dot(base, vec3(1.0))));
+  if (pattern > 0.90 && vBody.y < 1.36 && fract(vBody.y * 8.0) > 0.56) base = other;                                    // stripes
+  if (pattern < 0.13 && vBody.z > 0.0 && abs(vBody.x) < 0.015 + 0.07 * smoothstep(0.95, 1.40, vBody.y)) base = other;   // open jacket
+  if (vLook.x > 0.5 && vBody.z > 0.02) {
+    vec2 f = vBody.xy - vec2(0.0, 1.562);
     float w = max(fwidth(f.x), fwidth(f.y)) * 0.8 + 1e-5;
-    vec2 e = vec2(abs(f.x) - 0.045, f.y);
-    base = mix(base, base * vec3(1.05, 0.72, 0.68), 0.55 * (1.0 - smoothstep(0.008, 0.026, length(e - vec2(0.026, -0.036)))));
-    bool beard = vLook.z > 0.86;
-    if (beard) base = mix(base, vHair, 1.0 - smoothstep(-w, w, f.y + 0.03 - abs(f.x) * 0.42));
-    vec2 m = f - vec2(0.0, -0.034);
-    vec3 lips = beard ? vec3(0.93, 0.72, 0.6) : INK;
-    float below = 1.0 - smoothstep(-w, w, m.y + 0.012);
-    float grin = max(1.0 - smoothstep(-w, w, abs(length(m) - 0.036) - 0.0045), uCheer * (1.0 - smoothstep(-w, w, length(m) - 0.038)));
-    base = mix(base, lips, grin * below);
-    base = mix(base, INK, 1.0 - smoothstep(-w, w, length(e * vec2(1.0, 0.72)) - 0.0145));             // eyes
-    if (vLook.z < 0.16) {                                                                             // glasses
-      float rim = min(abs(length(e) - 0.031) - 0.0045, max(abs(f.y) - 0.004, abs(f.x) - 0.016));
+    vec2 e = vec2(abs(f.x) - 0.054, f.y);
+    base = mix(base, base * vec3(1.04, 0.74, 0.70), 0.5 * (1.0 - smoothstep(0.006, 0.032, length(e - vec2(0.030, -0.040)))));
+    bool beard = vLook.z > 0.88;
+    if (beard) base = mix(base, vHair, 1.0 - smoothstep(-w, w, f.y + 0.036 - abs(f.x) * 0.34));
+    vec2 m = f - vec2(0.0, -0.026);
+    float smile = (1.0 - smoothstep(-w, w, abs(length(m) - 0.044) - 0.0042)) * (1.0 - smoothstep(-w, w, m.y + 0.026));
+    float laugh = (1.0 - smoothstep(-w, w, length(m * vec2(0.85, 1.0)) - 0.044)) * (1.0 - smoothstep(-w, w, m.y + 0.014));
+    base = mix(base, beard ? vec3(0.95, 0.78, 0.68) : vec3(0.24, 0.09, 0.07), mix(smile, laugh, step(0.35, uCheer * step(0.3, fract(vLook.z * 7.0)))));
+    float open = length(e * vec2(1.0, 0.74)) - 0.0165;
+    base = mix(base, INK, 1.0 - smoothstep(-w, w, open));
+    base = mix(base, vec3(1.0), 1.0 - smoothstep(-w, w, length(f - vec2(sign(f.x) * 0.054 - 0.006, 0.009)) - 0.0048));  // a glint
+    float brow = max(abs(e.y - 0.044 + e.x * e.x * 9.0) - 0.0042, abs(e.x) - 0.020);
+    base = mix(base, vHair * 0.8, (1.0 - smoothstep(-w, w, brow)) * 0.85);
+    if (vLook.z < 0.13) {
+      float rim = min(abs(length(e) - 0.036) - 0.0042, max(abs(f.y - 0.004) - 0.0036, abs(f.x) - 0.019));
       base = mix(base, INK, 1.0 - smoothstep(-w, w, rim));
     }
   }
-  float rim = pow(1.0 - abs(n.z), 3.0) * max(n.y + 0.35, 0.0);
-  vec3 c = base * (0.60 + 0.54 * key) + TAPE * (0.04 + 0.12 * bounce) + vec3(1.0, 0.9, 0.6) * rim * 0.12;
-  c *= mix(0.62, 1.0, smoothstep(0.1, 1.25, vBody.y));   // bodies shade each other's legs
+  float sun = pow(clamp(dot(n, normalize(vec3(-0.75, 1.0, 0.62))) * 0.5 + 0.5, 0.0, 1.0), 1.5);
+  vec3 around = mix(vec3(0.60, 0.47, 0.28), vec3(0.66, 0.65, 0.62), n.y * 0.5 + 0.5);   // yellow floor below, sky above
+  vec3 c = base * (around + sun * vec3(0.56, 0.54, 0.48));
+  c *= mix(0.68, 1.0, smoothstep(0.05, 1.0, vBody.y));                                    // bodies shade each other's legs
+  if (vLook.x < 0.5) c *= 1.0 - 0.22 * smoothstep(1.34, 1.45, vBody.y) * (1.0 - smoothstep(1.45, 1.47, vBody.y)); // under the chin
   gl_FragColor = vec4(fogged(c, vDist), 1.0);
 }`;
 
@@ -210,6 +254,7 @@ varying float vSmall;
 varying vec3 vShirt;
 varying vec3 vTrouser;
 varying vec3 vHead;
+varying vec3 vHair;
 void main() {
   float seed = place.z;
   float grow = popIn(place.w);
@@ -246,7 +291,8 @@ void main() {
   vTrouser = trouser(rnd(seed, 11.0));
   // faces look at the stage; from behind or above you mostly see hair
   float front = dot(normalize(toCam.xz + 1e-5), normalize(-at));
-  vHead = mix(hair(rnd(seed, 14.0)), skin(rnd(seed, 13.0)), step(0.1, front) * step(sinE, 0.75));
+  vHair = hair(rnd(seed, 14.0));
+  vHead = mix(vHair, skin(rnd(seed, 13.0)), step(0.1, front) * step(sinE, 0.75));
   vDist = d;
   gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
 }`;
@@ -261,6 +307,7 @@ varying float vSmall;
 varying vec3 vShirt;
 varying vec3 vTrouser;
 varying vec3 vHead;
+varying vec3 vHair;
 float capsule(vec2 p, float a, float b, float r) { p.y -= clamp(p.y, a, b); return length(p) - r; }
 void main() {
   if (uShadow > 0.5) {
@@ -268,11 +315,11 @@ void main() {
     gl_FragColor = vec4(fogged(SHADE, vDist), 1.0);
     return;
   }
-  float head = length(vQ - vec2(0.0, 0.72 * vCosE + 0.02)) - 0.135;
+  float head = length(vQ - vec2(0.0, 0.72 * vCosE + 0.02)) - 0.158;
   float torso = capsule(vQ, -0.02 * vCosE, 0.42 * vCosE, 0.21);
   float legs = capsule(vQ, -0.76 * vCosE, 0.0, 0.13);
   vec3 c;
-  if (head < 0.0) c = vHead;
+  if (head < 0.0) c = vQ.y > 0.72 * vCosE + 0.07 - vQ.x * vQ.x * 6.0 ? vHair : vHead;
   else if (torso < 0.0) c = vShirt * (vQ.x < 0.02 ? 1.0 : 0.84);
   else if (legs < 0.0) c = vTrouser;
   else if (vSmall > 0.5) c = vShirt;
@@ -299,6 +346,7 @@ uniform float uPixel;
 uniform float uInner;            // where the shader takes over from the cut-outs
 uniform float uDepth;            // back of the crowd
 uniform float uMajor;            // metres between numbered marks
+uniform float uRuler;            // 1 when the tape measure shows
 varying vec2 vNdc;
 
 float line(float v, float step_, float halfWidth, float px) {
@@ -366,12 +414,12 @@ void main() {
     float minor = (1.0 - smoothstep(hw * 0.7, hw * 0.7 + px, abs(fract(u / unit + 0.5) - 0.5) * unit)) * step(w, uMajor * 0.12);
     mark = max(max(major, mid), minor);
     float spine = 1.0 - smoothstep(hw, hw + px, abs(w));
-    c = mix(c, INK, max(mark, spine));
+    c = mix(c, INK, max(mark, spine) * uRuler);
   }
   // red line: the back row
   float hr = max(uMajor * 0.010, px * 0.8);
   float back = 1.0 - smoothstep(hr, hr + px, abs(u - end));
-  if (w > -px && w < uMajor * 0.55) c = mix(c, RED, back);
+  if (w > -px && w < uMajor * 0.55) c = mix(c, RED, back * uRuler);
 
   vec3 haze = sky(vec3(dir.x, 0.0, dir.z));
   gl_FragColor = vec4(mix(c, haze, 1.0 - exp(-pow(t / uFog, 1.6))), 1.0);
@@ -439,7 +487,7 @@ void main() {
   bool ribbon = place.w < 0.2;
   float a = uTime * (3.0 + 5.0 * place.z) + place.x * 30.0;
   float curl = position.x * 13.0 + uTime * 4.0;
-  vec3 q = (ribbon ? vec3(position.x * 3.6, position.y + sin(curl) * 0.55, cos(curl) * 0.55) : vec3(position.x, position.y * cos(a), position.y * sin(a))) * uDrop.z * live;
+  vec3 q = (ribbon ? vec3(position.x * 3.2, position.y * 0.6 + sin(curl) * 0.4, cos(curl) * 0.4) : vec3(position.x, position.y * cos(a), position.y * sin(a))) * uDrop.z * live;
   q.xz = mat2(cos(a * 0.4), sin(a * 0.4), -sin(a * 0.4), cos(a * 0.4)) * q.xz;
   vColor = place.y < 0.3 ? RED : place.y < 0.6 ? vec3(1.0, 0.99, 0.96) : shirt(place.z);
   vColor *= 0.8 + 0.2 * abs(cos(ribbon ? curl : a));
@@ -466,6 +514,7 @@ void main() {
   bool post = beam.z < 0.0;
   vec3 size = post ? vec3(thin, top, thin) : vec3(beam.z * uBox.x, thin, thin);
   vec3 mid = post ? vec3(beam.x * uBox.x, top * 0.5, 0.0) : vec3(0.0, uRaise + beam.y * uBox.y, 0.0);
+  if (beam.z < 0.0 && abs(beam.x) < 0.3 && uBox.x < uBox.y * 3.2) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } // two posts will do
   if (beam.z < -1.5) { size = thin * vec3(4.5, 2.4, 7.0); mid = vec3(beam.x * uBox.x, thin * 1.2, 0.0); }
   vec3 p = mid + position * size + vec3(0.0, 0.0, uBox.z - uBox.w - thin * (post ? 1.5 : 0.5));
   if (uShadow > 0.5) { p.xz += SUN * p.y; p.y = 0.0; }

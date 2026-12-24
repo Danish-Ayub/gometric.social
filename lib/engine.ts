@@ -23,6 +23,8 @@ import {
 
 export type View = "stage" | "back" | "drone";
 const STAGE_HEIGHT = 0.9;
+const HERO = { up: 4, back: 8, tilt: 0.075 };
+const SPAN = 38; // degrees of view between the controls at the top and the bottom
 
 interface Pose {
   pos: THREE.Vector3;
@@ -35,48 +37,59 @@ function part(g: THREE.BufferGeometry, id: number): THREE.BufferGeometry {
   return g;
 }
 
+const lathe = (points: number[][], around: number) => new THREE.LatheGeometry(points.map(([r, y]) => new THREE.Vector2(r, y)), around);
+
 /**
- * A 1.7 m person, facing +z. Faces and shirt patterns are drawn by the shader.
- * 0 legs, 1 torso, 2 head, 3 hair, 4/5 sleeves, 4.25/5.25 hands, 5.4 phone, 8 shoes, 9 bun, 10 cap peak, 11 neck.
+ * A 1.7 m person, facing +z. The shader poses the arms, styles the hair and draws the face.
+ * 0 legs, 1 torso, 2 head, 3 hair, 4/5 sleeves, 4.25/5.25 hands, 5.4 phone, 8 shoes, 9 bun, 10 cap peak, 11 neck, ears, nose.
  */
-function personParts(): THREE.BufferGeometry[] {
+function personParts(fine: boolean): THREE.BufferGeometry[] {
+  const q = (n: number) => (fine ? n : Math.ceil(n * 0.6));
   const leg = (x: number) => [
-    part(new THREE.CylinderGeometry(0.088, 0.062, 0.8, 8, 1, true).translate(x, 0.45, 0), 0),
-    part(new THREE.SphereGeometry(0.078, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2).scale(0.85, 1.15, 1.6).translate(x, 0, 0.04), 8),
+    part(lathe([[0.066, 0.05], [0.072, 0.4], [0.094, 0.84]], q(12)).translate(x, 0, 0), 0),
+    part(new THREE.SphereGeometry(0.085, q(12), q(5), 0, Math.PI * 2, 0, Math.PI / 2).scale(0.86, 1.05, 1.55).translate(x, 0, 0.045), 8),
   ];
-  const arm = (x: number, id: number) => [
-    part(new THREE.CapsuleGeometry(0.054, 0.45, 3, 8).translate(x, 1.12, 0), id),
-    part(new THREE.SphereGeometry(0.062, 7, 5).scale(0.55, 1.05, 0.8).translate(x, 0.8, 0), id + 0.25),
-    part(new THREE.BoxGeometry(0.03, 0.06, 0.03).rotateX(-0.6).translate(x, 0.82, 0.055), id + 0.25),
-  ];
-  const torso = [[0.155, 0.8], [0.172, 0.86], [0.166, 1.0], [0.188, 1.18], [0.21, 1.32], [0.195, 1.39], [0.12, 1.445], [0.05, 1.46]];
+  const arm = (side: number, id: number) => {
+    const x = side * 0.205;
+    // one tube from a round shoulder to the cuff, with rings close together at the elbow
+    const tube = [[0.001, 0.071], [0.045, 0.057], [0.068, 0.02], [0.067, -0.05], [0.06, -0.15], [0.056, -0.22], [0.054, -0.25], [0.054, -0.28], [0.053, -0.32], [0.049, -0.42], [0.052, -0.485], [0.03, -0.487]];
+    return [
+      part(lathe([...tube].reverse(), q(10)).translate(x, 1.305, 0), id),
+      part(new THREE.SphereGeometry(0.056, q(10), q(8)).scale(0.72, 1.15, 1).translate(x, 0.775, 0.004), id + 0.25),
+      part(new THREE.SphereGeometry(0.022, q(7), q(5)).scale(0.9, 1.7, 0.9).rotateX(-0.55).translate(x - side * 0.008, 0.795, 0.056), id + 0.25),
+    ];
+  };
+  const torso = [[0.001, 0.775], [0.15, 0.78], [0.168, 0.8], [0.17, 0.88], [0.166, 1.0], [0.178, 1.14], [0.196, 1.26], [0.196, 1.32], [0.165, 1.375], [0.105, 1.41], [0.062, 1.425]];
+  // hair: angle round the head and distance down from the crown; the shader does the rest
+  const hair = new THREE.PlaneGeometry(Math.PI * 2, 1, q(20), q(10)).translate(0, 0.5, 0);
   return [
-    ...leg(-0.09),
-    ...leg(0.09),
-    part(new THREE.LatheGeometry(torso.map(([r, y]) => new THREE.Vector2(r, y)), 12).scale(1, 1, 0.66), 1),
-    part(new THREE.CylinderGeometry(0.05, 0.055, 0.1, 8, 1, true).translate(0, 1.47, 0), 11),
-    part(new THREE.SphereGeometry(0.125, 16, 11).scale(0.94, 1.06, 1).translate(0, 1.58, 0.01), 2),
-    part(new THREE.SphereGeometry(0.024, 5, 4).scale(0.6, 1.1, 0.9).translate(-0.12, 1.575, 0), 11),
-    part(new THREE.SphereGeometry(0.024, 5, 4).scale(0.6, 1.1, 0.9).translate(0.12, 1.575, 0), 11),
-    part(new THREE.SphereGeometry(0.142, 14, 7, 0, Math.PI * 2, 0, Math.PI * 0.5).rotateX(-0.5).translate(0, 1.6, -0.012), 3),
-    part(new THREE.SphereGeometry(0.068, 7, 5).translate(0, 1.73, -0.07), 9),
-    part(new THREE.CylinderGeometry(0.115, 0.115, 0.016, 10, 1, false, -Math.PI / 2, Math.PI).rotateX(0.15).translate(0, 1.655, 0.105), 10),
-    ...arm(-0.25, 4),
-    ...arm(0.25, 5),
-    part(new THREE.BoxGeometry(0.08, 0.16, 0.012).translate(0.25, 0.7, 0), 5.4),
+    ...leg(-0.088),
+    ...leg(0.088),
+    part(lathe(torso, q(18)).scale(1, 1, 0.68), 1),
+    part(new THREE.CylinderGeometry(0.052, 0.06, 0.09, q(10), 1, true).translate(0, 1.44, 0), 11),
+    part(new THREE.SphereGeometry(0.155, q(22), q(15)).scale(0.96, 1.05, 0.98).translate(0, 1.575, 0), 2),
+    part(new THREE.SphereGeometry(0.03, q(7), q(5)).scale(0.6, 1.1, 0.85).translate(-0.15, 1.56, 0), 11),
+    part(new THREE.SphereGeometry(0.03, q(7), q(5)).scale(0.6, 1.1, 0.85).translate(0.15, 1.56, 0), 11),
+    part(new THREE.SphereGeometry(0.017, q(7), q(5)).translate(0, 1.55, 0.153), 11),
+    part(hair, 3),
+    part(new THREE.SphereGeometry(0.075, q(10), q(7)).translate(0, 1.79, -0.06), 9),
+    part(new THREE.CylinderGeometry(0.135, 0.135, 0.016, q(14), 1, false, -Math.PI / 2, Math.PI).rotateX(0.14).translate(0, 1.615, 0.115), 10),
+    ...arm(-1, 4),
+    ...arm(1, 5),
+    part(new THREE.BoxGeometry(0.075, 0.15, 0.012).translate(0.205, 0.68, 0.03), 5.4),
   ];
 }
 
 /** The same person with just enough shape to throw a shadow. */
 function shadowParts(): THREE.BufferGeometry[] {
-  const post = (r0: number, r1: number, h: number, x: number, y: number, id: number) => part(new THREE.CylinderGeometry(r0, r1, h, 4, 1, true).translate(x, y, 0), id);
+  const post = (r0: number, r1: number, h: number, x: number, y: number, id: number, rows = 1) => part(new THREE.CylinderGeometry(r0, r1, h, 4, rows, true).translate(x, y, 0), id);
   return [
     post(0.1, 0.08, 0.85, -0.09, 0.42, 0),
     post(0.1, 0.08, 0.85, 0.09, 0.42, 0),
-    part(new THREE.CylinderGeometry(0.2, 0.17, 0.64, 6).scale(1, 1, 0.7).translate(0, 1.12, 0), 1),
-    part(new THREE.SphereGeometry(0.14, 7, 5).translate(0, 1.6, 0), 2),
-    post(0.06, 0.05, 0.6, -0.25, 1.06, 4),
-    post(0.06, 0.05, 0.6, 0.25, 1.06, 5),
+    part(new THREE.CylinderGeometry(0.2, 0.17, 0.62, 6).scale(1, 1, 0.7).translate(0, 1.09, 0), 1),
+    part(new THREE.SphereGeometry(0.17, 7, 5).translate(0, 1.58, 0), 2),
+    post(0.07, 0.055, 0.56, -0.205, 1.025, 4, 4),
+    post(0.07, 0.055, 0.56, 0.205, 1.025, 5, 4),
   ];
 }
 
@@ -92,6 +105,7 @@ export class CrowdEngine {
 
   private scene = new THREE.Scene();
   private near: number;
+  private fine: number;
   private far: number;
   private time = 0;
   private shown = 1;
@@ -100,8 +114,9 @@ export class CrowdEngine {
   private cheerUntil = -10;
   private cheerFrom = -10;
   private view: View = "stage";
+  private above = 0; // 0 on the ground, 1 in the aerial view
   private move = 1; // 0..1 progress of the current camera move
-  private from: Pose = { pos: new THREE.Vector3(0, 3, 1), look: new THREE.Vector3(0, 1, -10) };
+  private from: Pose & { above: number } = { pos: new THREE.Vector3(0, 3, 1), look: new THREE.Vector3(0, 1, -10), above: 0 };
   private pose: Pose = { pos: new THREE.Vector3(), look: new THREE.Vector3() };
   private drag = { yaw: 0, pitch: 0, toYaw: 0, toPitch: 0 };
   private size = { w: 1, h: 1, dpr: 1 };
@@ -120,15 +135,16 @@ export class CrowdEngine {
     uPixel: { value: 0.001 },
     uBow: { value: 0 },
     uBack: { value: new THREE.Vector4(1, 0, 0, 0) },
-    uSolo: { value: 1 },
     uSun: { value: new THREE.Vector2(0, -1) },
   };
   private ground: THREE.ShaderMaterial;
+  private close: THREE.InstancedBufferGeometry;
   private people: THREE.InstancedBufferGeometry;
   private peopleShadows: THREE.InstancedBufferGeometry;
   private frontPlaces: Float32Array;
   private backPlaces: Float32Array | null = null;
   private atBack = false;
+  private clear: [number, number] = [0, 1];
   private patchRadius: number;
   private landmark: { index: number; since: number; at: THREE.Vector4; meshes: THREE.Mesh[] } | null = null;
   private cutouts: THREE.InstancedBufferGeometry;
@@ -145,6 +161,7 @@ export class CrowdEngine {
 
   constructor(canvas: HTMLCanvasElement, opts: { small: boolean; still: boolean }) {
     this.near = opts.small ? 900 : 3_000;
+    this.fine = opts.small ? 160 : 420;
     this.far = opts.small ? 40_000 : 150_000;
     this.still = opts.still;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance", preserveDrawingBuffer: true, stencil: true });
@@ -174,7 +191,7 @@ export class CrowdEngine {
         uEye: { value: this.camera.position },
         uInner: { value: 1e9 },
         uDepth: { value: 10 },
-        uMajor: { value: 5 },
+        uRuler: { value: 0 }, uMajor: { value: 5 },
       },
     });
     this.add(new THREE.PlaneGeometry(2, 2), this.ground, 0);
@@ -182,13 +199,15 @@ export class CrowdEngine {
     this.scene.add(this.labels);
 
     // people with arms
-    const person = mergeGeometries(personParts());
-    this.people = new THREE.InstancedBufferGeometry().copy(person as THREE.InstancedBufferGeometry);
-    this.people.setAttribute("place", new THREE.InstancedBufferAttribute(place.subarray(0, this.near * 4), 4));
+    const person = mergeGeometries(personParts(true));
+    const near = place.subarray(0, this.near * 4);
+    this.close = new THREE.InstancedBufferGeometry().copy(person as THREE.InstancedBufferGeometry);
+    this.people = new THREE.InstancedBufferGeometry().copy(mergeGeometries(personParts(false)) as THREE.InstancedBufferGeometry);
     const casting = mergeGeometries(shadowParts());
     this.peopleShadows = new THREE.InstancedBufferGeometry().copy(casting as THREE.InstancedBufferGeometry);
-    this.peopleShadows.setAttribute("place", this.people.attributes.place);
-    this.addWithShadow(this.people, personVertex, personFragment, { uYou: { value: 0 }, uLift: { value: 0 } }, this.peopleShadows);
+    const crowd = { uYou: { value: 0 }, uLift: { value: 0 } };
+    const [, some] = this.addWithShadow(this.people, personVertex, personFragment, crowd, this.peopleShadows);
+    this.add(this.close, some.material as THREE.Material, 3);
 
     // cut-outs
     const quad = new THREE.PlaneGeometry(1, 1);
@@ -198,8 +217,9 @@ export class CrowdEngine {
       this.addWithShadow(geo, cutoutVertex, cutoutFragment, {});
       return geo;
     };
-    this.cutoutsNear = flat(place.subarray(0, this.near * 4)); // stand-ins for the full people when seen from far up
+    this.cutoutsNear = flat(near); // stand-ins for the full people when seen from far up
     this.cutouts = flat(place.subarray(this.near * 4));
+    this.seat(place);
 
     // you, on a soapbox
     const you = new THREE.InstancedBufferGeometry().copy(person as THREE.InstancedBufferGeometry);
@@ -284,8 +304,10 @@ export class CrowdEngine {
     this.frame = requestAnimationFrame(this.loop);
   }
 
-  resize(w: number, h: number, dpr: number) {
+  /** `clear` is the band of the canvas nothing covers, as fractions of its height. */
+  resize(w: number, h: number, dpr: number, clear: [top: number, bottom: number]) {
     this.size = { w, h, dpr };
+    this.clear = clear;
     if (!this.busy) this.applySize(w, h, dpr);
   }
 
@@ -306,7 +328,7 @@ export class CrowdEngine {
       this.drag.toYaw = this.drag.toPitch = 0;
       return;
     }
-    this.from = { pos: this.pose.pos.clone(), look: this.pose.look.clone() };
+    this.from = { pos: this.pose.pos.clone(), look: this.pose.look.clone(), above: this.above };
     this.view = view;
     this.move = this.still ? 1 : 0;
     this.drag = { yaw: 0, pitch: 0, toYaw: 0, toPitch: 0 };
@@ -342,19 +364,23 @@ export class CrowdEngine {
     const portrait = this.camera.aspect < 0.9;
     const { yaw, pitch } = this.drag;
     if (view === "stage") {
-      const pos = new THREE.Vector3(0, STAGE_HEIGHT + 2.15, 0.5);
-      const a = yaw * 0.6;
-      return { pos, look: new THREE.Vector3(pos.x - Math.sin(a) * 10, pos.y - 0.2 - pitch * 8, pos.z - Math.cos(a) * 10) };
+      // Over your shoulder: you, the front row's shoes, and the number, all in one shot.
+      const drift = this.still ? 0 : Math.sin(this.time * 0.22) * 0.03;
+      const a = THREE.MathUtils.clamp(yaw * 0.6 + drift, -1.1, 1.1);
+      const pos = new THREE.Vector3(Math.sin(a) * HERO.back, HERO.up + Math.max(-0.4, pitch) * 5, Math.cos(a) * HERO.back);
+      return { pos, look: new THREE.Vector3(0, pos.y - HERO.back * HERO.tilt - Math.max(0, pitch) * 7, 0) };
     }
     if (view === "back") {
       const back = depth + 3.2;
-      const pos = new THREE.Vector3(Math.sin(yaw * 0.35) * back, 2.75 + Math.max(0, pitch) * 6, -Math.cos(yaw * 0.35) * back);
-      return { pos, look: new THREE.Vector3(0, 1.4, 0) };
+      const pos = new THREE.Vector3(Math.sin(yaw * 0.35) * back, 3.1 + Math.max(0, pitch) * 6, -Math.cos(yaw * 0.35) * back);
+      return { pos, look: new THREE.Vector3(0, 0, 0).lerp(pos, 1 - 9 / Math.max(9, back)).setY(pos.y - 1.3) };
     }
     const el = 0.5 + pitch;
     const az = 0.3 + yaw;
-    const reach = (depth * (this.tight ? 1.36 : portrait ? 2.85 : 1.7) + 8) * (1 + 0.1 * Math.max(0, 1.2 - this.camera.aspect));
-    const mid = new THREE.Vector3(0, 0, -depth * 0.52);
+    const half = Math.tan((SPAN * Math.PI) / 360);
+    const wide = Math.tan((this.camera.fov * Math.PI) / 360) * this.camera.aspect;
+    const reach = Math.max((depth * 0.55 + 3) / half, (depth * 0.95 + 3) / wide);
+    const mid = new THREE.Vector3(0, 0, -depth * 0.64 - 1);
     return {
       pos: new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)).multiplyScalar(reach).add(mid),
       look: mid,
@@ -388,10 +414,11 @@ export class CrowdEngine {
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
-    this.camera.fov = w < h ? 64 : 48;
-    // Push the subject down and right, clear of the headline.
-    const portrait = w < h;
-    this.camera.setViewOffset(w, h, 0, -h * (this.tight ? 0.1 : portrait ? 0.075 : 0.06), w, h);
+    // Compose for the part of the picture the controls leave free.
+    const [top, bottom] = this.tight ? [0.1, 0.98] : this.clear;
+    const free = Math.max(0.3, bottom - top);
+    this.camera.fov = Math.min(95, (Math.atan(Math.tan((SPAN * Math.PI) / 360) / free) * 360) / Math.PI);
+    this.camera.setViewOffset(w, h, 0, -h * ((top + bottom) / 2 - 0.5), w, h);
     this.camera.updateProjectionMatrix();
   }
 
@@ -406,8 +433,8 @@ export class CrowdEngine {
     if (this.busy) return;
     this.step(dt);
     this.draw();
-    const v = new THREE.Vector3(0, STAGE_HEIGHT + 1.95, -0.35).project(this.camera);
-    const visible = this.view !== "stage" && v.z < 1 && Math.abs(v.x) < 1 && Math.abs(v.y) < 1;
+    const v = new THREE.Vector3(0, STAGE_HEIGHT + 2.02, -0.35).project(this.camera);
+    const visible = v.z < 1 && Math.abs(v.x) < 1 && Math.abs(v.y) < 1;
     this.onYou(visible ? { x: ((v.x + 1) / 2) * this.size.w, y: ((1 - v.y) / 2) * this.size.h } : null);
   }
 
@@ -448,7 +475,6 @@ export class CrowdEngine {
     u.uCheer.value = this.still ? 0 : fade((this.time - this.cheerFrom) * 3) * fade((this.cheerUntil - this.time) * 0.9);
     const bow = this.time - this.cheerFrom;
     u.uBow.value = this.cheerUntil > this.time ? Math.sin(fade((bow - 0.15) / 2) * Math.PI) : 0;
-    u.uSolo.value = this.view === "stage" || this.move < 0.6 ? 0 : 1; // don't block your own view
     u.uPixel.value = px;
     u.uFog.value = Math.max(90, depth * 5, high * 7);
 
@@ -456,7 +482,9 @@ export class CrowdEngine {
     const sheetOnly = high * px > 0.9;
     const detailed = high * px < 0.13;
     const front = sheetOnly ? 0 : Math.min(this.near, Math.ceil(n));
-    this.people.instanceCount = this.peopleShadows.instanceCount = detailed ? front : 0;
+    this.peopleShadows.instanceCount = detailed ? front : 0;
+    this.close.instanceCount = detailed ? Math.min(front, this.fine) : 0;
+    this.people.instanceCount = detailed ? Math.max(0, front - this.fine) : 0;
     this.cutoutsNear.instanceCount = detailed ? 0 : front;
     this.cutouts.instanceCount = sheetOnly ? 0 : Math.max(0, Math.min(this.far, Math.ceil(n)) - this.near);
     g.uInner.value = sheetOnly ? 0 : n > this.far ? crowdDepth(this.far) : 1e9;
@@ -470,6 +498,9 @@ export class CrowdEngine {
 
     const major = niceStep(depth / 5);
     g.uMajor.value = major;
+    // Writing on the floor is upside down from the stage, so it only shows from above.
+    g.uRuler.value = fade(this.above * 2 - 1);
+    this.labels.visible = g.uRuler.value > 0.5;
     this.paintLabels(major, depth);
     this.renderer.render(this.scene, this.camera);
   }
@@ -487,11 +518,20 @@ export class CrowdEngine {
     if (here !== this.atBack) {
       this.atBack = here;
       const places = here ? (this.backPlaces ??= this.makeBackPlaces()) : this.frontPlaces;
-      const near = new THREE.InstancedBufferAttribute(places.subarray(0, this.near * 4), 4);
-      for (const g of [this.people, this.peopleShadows, this.cutoutsNear]) g.setAttribute("place", near);
-      this.cutouts.setAttribute("place", new THREE.InstancedBufferAttribute(places.subarray(this.near * 4), 4));
+      this.seat(places);
     }
     if (here) this.ground.uniforms.uInner.value = 0;
+  }
+
+  /** Hand out places, nearest first: the first few get the detailed model. */
+  private seat(places: Float32Array) {
+    const slice = (from: number, to: number) => new THREE.InstancedBufferAttribute(places.subarray(from * 4, to * 4), 4);
+    const near = slice(0, this.near);
+    this.close.setAttribute("place", slice(0, this.fine));
+    this.people.setAttribute("place", slice(this.fine, this.near));
+    this.peopleShadows.setAttribute("place", near);
+    this.cutoutsNear.setAttribute("place", near);
+    this.cutouts.setAttribute("place", slice(this.near, this.far));
   }
 
   /** Two people per square metre in a half-disc, nearest to the middle of the back row first. */
@@ -557,11 +597,16 @@ export class CrowdEngine {
       s.ratio = w / h;
     }
     const z = -(depth * 1.06 + 5);
-    const seen = 2 * Math.tan((this.camera.fov * Math.PI) / 360) * this.camera.aspect * (0.5 - z);
-    const width = Math.min(depth * 1.45 + 3, seen * 0.8, (depth * 0.3 + 2) * s.ratio);
+    const seen = 2 * Math.tan((this.camera.fov * Math.PI) / 360) * this.camera.aspect * (HERO.back - z);
+    // Seen from the stage: clear of your head and label below, and of the controls above.
+    const away = HERO.back - z;
+    const raise = HERO.up + away * 0.012;
+    const tallest = Math.tan((SPAN * 0.46 * Math.PI) / 180 - HERO.tilt) * away + HERO.up - raise;
+    const width = Math.min(depth * 1.45 + 4, seen * (this.camera.aspect < 0.9 ? 0.86 : 0.66), tallest * s.ratio);
     const height = width / s.ratio;
     this.signBox.value.set(width, height, z, height * 0.16);
-    this.signRaise.value = Math.max(1.2, height * 0.02);
+    this.above = THREE.MathUtils.lerp(this.from.above, this.view === "drone" ? 1 : 0, THREE.MathUtils.smoothstep(this.move, 0, 1));
+    this.signRaise.value = THREE.MathUtils.lerp(raise, 1.6 + height * 0.03, this.above); // no heads to clear from up there
     this.signPull.value = this.camera.position.y < 40 ? Math.min(1, 1_500 / -z) : 1;
   }
 
@@ -710,7 +755,7 @@ function labelFor(text: string, color: string) {
 /** A spot along the left-hand edge of the crowd, `off` metres clear of it. */
 function beside(depth: number, long: number, off: number) {
   const edge = FAN / 2;
-  const u = Math.max(depth * 0.55, long * 0.55);
+  const u = Math.max(depth * 0.72, long * 0.6);
   const v = off + Math.max(0.8, depth * 0.05);
   return { x: -Math.sin(edge) * u - Math.cos(edge) * v, y: -Math.cos(edge) * u + Math.sin(edge) * v, turn: edge - Math.PI / 2 };
 }

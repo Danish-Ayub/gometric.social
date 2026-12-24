@@ -63,14 +63,9 @@ export function stageModel(height: number): THREE.BufferGeometry {
     strut([0.34, height + 1.34, -0.64], [0.16, height + 1.5, -0.56], 0.045, INK),
     paint(new THREE.SphereGeometry(0.062, 12, 9).translate(0.13, height + 1.53, -0.55), "#8C8674"),
   );
-  // floor monitor
-  parts.push(
-    paint(new THREE.CylinderGeometry(0.24, 0.24, 0.72, 3).rotateZ(Math.PI / 2).rotateX(0.5).translate(-0.85, height + 0.14, -0.5), STEEL),
-  );
-
   // speaker stacks
   for (const side of [-1, 1]) {
-    const x = side * 2.55;
+    const x = side * 4.7;
     const cab = (cw: number, ch: number, cd: number, y: number) =>
       paint(new THREE.ExtrudeGeometry(rounded(cw, ch, 0.07), { depth: cd, bevelSize: 0.02, bevelThickness: 0.02, bevelSegments: 1, curveSegments: 3 }).translate(x, y, -0.35), INK);
     const cone = (r: number, y: number) => [
@@ -78,21 +73,27 @@ export function stageModel(height: number): THREE.BufferGeometry {
       paint(new THREE.CylinderGeometry(r * 0.88, r * 0.88, 0.03, 22).rotateX(Math.PI / 2).translate(x, y, -0.39), STEEL),
       paint(new THREE.SphereGeometry(r * 0.36, 12, 8).scale(1, 1, 0.5).translate(x, y, -0.4), INK),
     ];
-    parts.push(cab(1.1, 0.95, 0.75, 0.02), cab(0.94, 1.25, 0.65, 1.01), ...cone(0.38, 0.5), ...cone(0.31, 1.42), ...cone(0.14, 1.98));
-    parts.push(box(0.5, 0.05, 0.03, [x, 1.75, 0.34], STEEL), box(0.5, 0.05, 0.03, [x, 0.62, 0.44], STEEL)); // handles, seen from behind
+    const stack = [
+      cab(1.1, 0.95, 0.75, 0.02), cab(0.94, 1.25, 0.65, 1.01), ...cone(0.38, 0.5), ...cone(0.31, 1.42), ...cone(0.14, 1.98),
+      box(0.5, 0.05, 0.03, [x, 1.75, 0.34], STEEL), box(0.5, 0.05, 0.03, [x, 0.62, 0.44], STEEL), // handles, seen from behind
+    ];
+    parts.push(...stack.map((g) => g.translate(-x, 0, 0).scale(0.72, 0.72, 0.72).translate(x, 0, 0)));
 
     // balloons on strings
     const colors = [RED, WHITE, "#1D4ED8", RED, INK, WHITE];
     for (let i = 0; i < 6; i++) {
       const a = i * 2.4;
-      const at: V3 = [side * 1.95 + Math.cos(a) * 0.26 * Math.sqrt(i), 2.35 + hash(i, 31 + side) * 0.75, 1.75 + Math.sin(a) * 0.26 * Math.sqrt(i)];
+      const at: V3 = [side * 3.35 + Math.cos(a) * 0.26 * Math.sqrt(i), 2.35 + hash(i, 31 + side) * 0.75, 0.9 + Math.sin(a) * 0.26 * Math.sqrt(i)];
       const skin = new THREE.LatheGeometry(
-        [[0, 0], [0.03, 0.02], [0.105, 0.14], [0.155, 0.27], [0.15, 0.37], [0.1, 0.45], [0, 0.48]].map(([r, y]) => new THREE.Vector2(r, y)),
-        14,
+        [[0.012, -0.03], [0.022, -0.025], [0.008, 0], ...Array.from({ length: 13 }, (_, k) => {
+          const t = ((k + 0.5) / 13) * Math.PI;
+          return [Math.sin(t) * 0.155 * (0.82 + 0.18 * (k / 12)), 0.22 - Math.cos(t) * 0.22];
+        }), [0, 0.44]].map(([r, y]) => new THREE.Vector2(r, y)),
+        20,
       );
-      parts.push(paint(skin.translate(...at), colors[i]), strut([side * 1.95, 0, 1.75], at, 0.012, STEEL));
+      parts.push(paint(skin.translate(...at), colors[i]), strut([side * 3.35, 0, 0.9], at, 0.012, STEEL));
     }
-    parts.push(box(0.26, 0.18, 0.26, [side * 1.95, 0.09, 1.75], RED));
+    parts.push(box(0.26, 0.18, 0.26, [side * 3.35, 0.09, 0.9], RED));
   }
   return mergeGeometries(parts);
 }

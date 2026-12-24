@@ -35,9 +35,10 @@ export function Experience({ count: initial, by: initialBy, unit: initialUnit, t
   const canvas = useRef<HTMLCanvasElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const you = useRef<HTMLDivElement>(null);
+  const ask = useRef<HTMLFormElement>(null);
+  const deck = useRef<HTMLDivElement>(null);
   const engine = useRef<CrowdEngine | null>(null);
   const audio = useRef<AudioContext | null>(null);
-  const tour = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const by = parseHandle(handle);
   const caption = { count, unit, by };
@@ -49,23 +50,15 @@ export function Experience({ count: initial, by: initialBy, unit: initialUnit, t
   }, [untouched, heading]);
 
   const look = useCallback((next: View) => {
-    clearTimeout(tour.current);
-    if (engine.current) engine.current.onSettled = () => {};
     setViewState(next);
     engine.current?.setView(next);
   }, []);
 
-  /** Everyone walks in while you watch from the stage, then the camera climbs to show how many that was. */
+  /** You're on stage and everyone walks in. */
   const arrive = useCallback(
     (n: number) => {
       look("stage");
-      const e = engine.current;
-      if (!e) return;
-      e.onSettled = () => {
-        e.onSettled = () => {};
-        tour.current = setTimeout(() => look("drone"), 1_800);
-      };
-      e.setCount(n, true);
+      engine.current?.setCount(n, true);
     },
     [look],
   );
@@ -93,9 +86,14 @@ export function Experience({ count: initial, by: initialBy, unit: initialUnit, t
         tag.style.opacity = at ? "1" : "0";
         if (at) tag.style.transform = `translate(${at.x}px, ${at.y}px)`;
       };
-      const fit = () => made!.resize(el.clientWidth, el.clientHeight, Math.min(devicePixelRatio, 2));
+      const fit = () => {
+        const box = el.getBoundingClientRect();
+        const top = (ask.current!.getBoundingClientRect().bottom - box.top) / box.height;
+        const bottom = (deck.current!.getBoundingClientRect().top - box.top) / box.height;
+        made!.resize(el.clientWidth, el.clientHeight, Math.min(devicePixelRatio, 2), [top, bottom]);
+      };
       watch = new ResizeObserver(fit);
-      watch.observe(el);
+      for (const part of [el, ask.current!, deck.current!]) watch.observe(part);
       fit();
       await made.start();
       if (gone) return;
@@ -104,8 +102,7 @@ export function Experience({ count: initial, by: initialBy, unit: initialUnit, t
     })();
     return () => {
       gone = true;
-      clearTimeout(tour.current);
-      watch?.disconnect();
+        watch?.disconnect();
       made?.dispose();
       engine.current = null;
     };
@@ -136,8 +133,6 @@ export function Experience({ count: initial, by: initialBy, unit: initialUnit, t
   }
 
   function scrub(n: number) {
-    clearTimeout(tour.current);
-    if (engine.current) engine.current.onSettled = () => {};
     setDraft(null);
     setBad(false);
     setCount(n);
@@ -178,7 +173,6 @@ export function Experience({ count: initial, by: initialBy, unit: initialUnit, t
 
   async function saveVideo() {
     if (!engine.current || filming !== null) return;
-    clearTimeout(tour.current);
     setFilming(0);
     try {
       const { makeVideo, save } = await import("@/lib/export");
@@ -201,7 +195,6 @@ export function Experience({ count: initial, by: initialBy, unit: initialUnit, t
   const onDown = (e: PointerEvent) => {
     drag.current = { x: e.clientX, y: e.clientY };
     e.currentTarget.setPointerCapture(e.pointerId);
-    clearTimeout(tour.current);
   };
   const onMove = (e: PointerEvent) => {
     if (!drag.current) return;
@@ -230,7 +223,7 @@ export function Experience({ count: initial, by: initialBy, unit: initialUnit, t
           </nav>
         </header>
 
-        <form className="ask" onSubmit={submit}>
+        <form ref={ask} className="ask" onSubmit={submit}>
           <div className="bar">
           <input
             ref={field}
@@ -289,7 +282,7 @@ export function Experience({ count: initial, by: initialBy, unit: initialUnit, t
           </div>
         </form>
 
-        <div className="deck">
+        <div ref={deck} className="deck">
           <Tape count={live} label={unitLabel(unit, live)} onScrub={scrub} />
           <div className="controls">
             <div className="views" role="group" aria-label="Where to stand">

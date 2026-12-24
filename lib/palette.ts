@@ -5,7 +5,8 @@ export const SKY = "#FFDF6B";
 export const INK = "#17130A";
 export const RED = "#E5261F";
 
-export const SHIRTS = ["#17130A", "#FFFDF5", "#1D4ED8", "#0E7C66", "#F4F0E6", "#F58FB0", "#33415C", "#7BC4EA", "#6B3F2A", "#FFFFFF"];
-export const TROUSERS = ["#1E2A44", "#17130A", "#4A5568", "#6E5A43"];
-export const SKINS = ["#F1C9A5", "#D9A06F", "#A86B3C", "#7A4A28", "#4F2F1B"];
-export const HAIRS = ["#17130A", "#2B1A10", "#5A3820", "#17130A", "#C89B4A"];
+// No browns (they read as skin) and no reds (that's you and the sign).
+export const SHIRTS = ["#FFFDF5", "#2A5BE0", "#1F1B14", "#8CCBEF", "#1E8C66", "#F4EBDD", "#FF94AE", "#2D3E63", "#FFFFFF", "#B49CEB"];
+export const TROUSERS = ["#2C3B5E", "#211D16", "#4A6A9C", "#B09A74", "#575C66"];
+export const SKINS = ["#F6CDAE", "#E8B189", "#C68A5C", "#94603B", "#643E26"];
+export const HAIRS = ["#1C1510", "#33211A", "#6A4227", "#1C1510", "#D3A24E"];
